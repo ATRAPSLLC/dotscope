@@ -354,9 +354,9 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cowfile"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "337f6d5978976498e2799036cf19c3564965a4845f0a9b5bf6656784246cbc7c"
+checksum = "274e6a771f7e4889684273769688e082afd34a9ca0047c31d126da5b9c0af113"
 dependencies = [
  "memmap2",
  "thiserror",
