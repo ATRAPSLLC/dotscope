@@ -336,8 +336,8 @@ impl<'a, T: Target> SemanticAnalyzer<'a, T> {
 
         // Dispatcher (switch with many targets that loop back)
         if has_switch {
-            if let Some(SsaOp::Switch { targets, .. }) = block.control_terminator() {
-                if targets.len() >= 4 {
+            if let Some(SsaOp::Switch { cases, .. }) = block.control_terminator() {
+                if cases.len() >= 4 {
                     semantics.role = BlockRole::Dispatcher;
                     semantics.confidence = 0.8;
                     return semantics;

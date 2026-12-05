@@ -5,12 +5,9 @@
 
 use std::{fmt::Write, sync::OnceLock};
 
-use analyssa::{
-    graph::{
-        algorithms::{self, DominatorTree},
-        DirectedGraph, EdgeId, GraphBase, NodeId, Predecessors, RootedGraph, Successors,
-    },
-    BitSet,
+use analyssa::graph::{
+    algorithms::{self, DominanceFrontiers, DominatorTree},
+    DirectedGraph, EdgeId, GraphBase, NodeId, Predecessors, RootedGraph, Successors,
 };
 
 use crate::{
@@ -72,7 +69,7 @@ pub struct ControlFlowGraph<'a> {
     /// Lazily computed dominator tree.
     dominators: OnceLock<DominatorTree>,
     /// Lazily computed dominance frontiers.
-    dominance_frontiers: OnceLock<Vec<BitSet>>,
+    dominance_frontiers: OnceLock<DominanceFrontiers>,
     /// Lazily computed loop forest with comprehensive loop information.
     loop_forest: OnceLock<LoopForest>,
 }
@@ -474,9 +471,9 @@ impl<'a> ControlFlowGraph<'a> {
     ///
     /// # Returns
     ///
-    /// A reference to the dominance frontiers, indexed by node ID.
+    /// Each node's dominance frontier ([`DominanceFrontiers`]).
     #[must_use]
-    pub fn dominance_frontiers(&self) -> &Vec<BitSet> {
+    pub fn dominance_frontiers(&self) -> &DominanceFrontiers {
         self.dominance_frontiers
             .get_or_init(|| algorithms::compute_dominance_frontiers(&self.graph, self.dominators()))
     }

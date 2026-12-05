@@ -1806,7 +1806,7 @@ impl Method {
                         try_length: eh.try_length,
                         handler_offset: eh.handler_offset,
                         handler_length: eh.handler_length,
-                        class_token_or_filter,
+                        class_token_or_filter: u64::from(class_token_or_filter),
                         protected_range: range(try_start_block, try_end_block),
                         handler_range: range(handler_start_block, handler_end_block),
                         // A CIL filter expression occupies [filter_offset, handler_offset),

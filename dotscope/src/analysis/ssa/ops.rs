@@ -10,7 +10,8 @@ use std::num::NonZeroU8;
 // `ops.rs` didn't surface them either; direct callers go through
 // `analyssa::ir::ops` if they need them).
 pub use analyssa::ir::ops::{
-    AccessQualifiers, BinaryOpKind, BreakpointOp, CmpKind, RuntimeValueKind, UnaryOpKind,
+    AccessQualifiers, BinaryOpKind, BreakpointOp, CmpKind, RuntimeValueKind, SwitchCases,
+    UnaryOpKind,
 };
 use analyssa::ir::ops::{Reference, SsaOp as AnalyssaSsaOp};
 
@@ -219,7 +220,7 @@ mod tests {
             target::CilTarget,
             types::{FieldRef, MethodRef, SigRef, SsaType, TypeRef},
             value::ConstValue as RawConstValue,
-            SsaVarId,
+            SsaVarId, SwitchCases,
         },
         metadata::token::Token,
     };
@@ -265,7 +266,7 @@ mod tests {
             right,
             flags: None,
         };
-        assert_eq!(op.uses(), vec![left, right]);
+        assert_eq!(op.uses()[..], [left, right]);
 
         let const_dest = SsaVarId::from_index(3);
         let op = SsaOp::Const {
@@ -281,7 +282,7 @@ mod tests {
             dest: phi_dest,
             operands: vec![(0, phi_op1), (1, phi_op2)],
         };
-        assert_eq!(op.uses(), vec![phi_op1, phi_op2]);
+        assert_eq!(op.uses()[..], [phi_op1, phi_op2]);
     }
 
     #[test]
@@ -579,11 +580,11 @@ mod tests {
 
         // Jump has single successor
         let op = SsaOp::Jump { target: 5 };
-        assert_eq!(op.successors(), vec![5]);
+        assert_eq!(op.successors()[..], [5]);
 
         // Leave has single successor
         let op = SsaOp::Leave { target: 3 };
-        assert_eq!(op.successors(), vec![3]);
+        assert_eq!(op.successors()[..], [3]);
 
         // Branch has two successors
         let op = SsaOp::Branch {
@@ -591,15 +592,15 @@ mod tests {
             true_target: 1,
             false_target: 2,
         };
-        assert_eq!(op.successors(), vec![1, 2]);
+        assert_eq!(op.successors()[..], [1, 2]);
 
         // Switch has multiple successors plus default
         let op = SsaOp::Switch {
             value: switch_val,
-            targets: vec![1, 2, 3],
+            cases: SwitchCases::dense(vec![1, 2, 3]),
             default: 4,
         };
-        assert_eq!(op.successors(), vec![1, 2, 3, 4]);
+        assert_eq!(op.successors()[..], [1, 2, 3, 4]);
 
         // Return has no successors
         let op = SsaOp::returns(None);

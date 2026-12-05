@@ -116,7 +116,7 @@ pub use facts::CilVariableFacts;
 pub use function::{SsaFunctionCilExt, SsaFunctionSemanticsExt};
 pub use ops::{
     AccessQualifiers, BinaryOpKind, BreakpointOp, CallData, Callee, CilPrefix, CmpKind,
-    RuntimeValueKind, SsaOp, SsaOpCilExt, UnaryOpKind,
+    RuntimeValueKind, SsaOp, SsaOpCilExt, SwitchCases, UnaryOpKind,
 };
 /// CIL-defaulted alias of [`analyssa::ir::function::SsaFunction`].
 pub type SsaFunction<T = CilTarget> = analyssa::ir::function::SsaFunction<T>;
@@ -166,17 +166,6 @@ pub type SsaEvaluator<'a, T = CilTarget> = analyssa::analysis::evaluator::SsaEva
 pub type EvaluatorMark<T = CilTarget> = analyssa::analysis::evaluator::EvaluatorMark<T>;
 /// CIL-defaulted alias of [`analyssa::analysis::evaluator::ExecutionTrace`].
 pub type ExecutionTrace<T = CilTarget> = analyssa::analysis::evaluator::ExecutionTrace<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::PatternDetector`].
-pub type PatternDetector<'a, T = CilTarget> = analyssa::analysis::patterns::PatternDetector<'a, T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::DispatcherPattern`].
-pub type DispatcherPattern<T = CilTarget> = analyssa::analysis::patterns::DispatcherPattern<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::SourceBlock`].
-pub type SourceBlock<T = CilTarget> = analyssa::analysis::patterns::SourceBlock<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::OpaquePredicatePattern`].
-pub type OpaquePredicatePattern<T = CilTarget> =
-    analyssa::analysis::patterns::OpaquePredicatePattern<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::PredicateResolution`].
-pub type PredicateResolution<T = CilTarget> = analyssa::analysis::patterns::PredicateResolution<T>;
 /// CIL-defaulted alias of [`analyssa::analysis::constraints::Constraint`].
 pub type Constraint<T = CilTarget> = analyssa::analysis::constraints::Constraint<T>;
 /// CIL-defaulted alias of [`analyssa::analysis::constraints::PathConstraint`].

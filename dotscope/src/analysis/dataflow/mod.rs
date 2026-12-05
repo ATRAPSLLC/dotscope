@@ -43,8 +43,11 @@ impl DataFlowCfg for ControlFlowGraph<'_> {
 }
 #[cfg(test)]
 mod tests {
+    use analyssa::analysis::AnalysisContext;
+
     use super::*;
     use crate::{
+        analysis::{CilTarget, SsaOp},
         assembly::InstructionAssembler,
         testkit::{build_cfg, build_ssa, TestTypeProvider},
     };
@@ -67,7 +70,13 @@ mod tests {
 
         let analysis = ReachingDefinitions::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // At entry block exit, both argument definitions should reach
         if let Some(out_state) = results.out_state(0) {
@@ -94,7 +103,13 @@ mod tests {
 
         let analysis = ReachingDefinitions::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // Definitions should propagate through the single block
         if let Some(out_state) = results.out_state(0) {
@@ -135,7 +150,13 @@ mod tests {
 
         let analysis = ReachingDefinitions::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // At merge block entry, definitions from both branches should reach
         let merge_block = ssa.block_count() - 1;
@@ -163,7 +184,13 @@ mod tests {
 
         let analysis = LiveVariables::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // Verify analysis completes and produces results
         assert!(results.in_state(0).is_some());
@@ -194,13 +221,36 @@ mod tests {
         let (_, cfg) = build_cfg(asm).expect("assembles and decodes");
         let ssa = build_ssa(&cfg, &TestTypeProvider::all_i32(1, 1)).expect("SSA construction");
 
-        let analysis = LiveVariables::new(&ssa);
-        let solver = DataFlowSolver::new(analysis);
-        let _results = solver.solve(&ssa, &cfg);
+        let results = DataFlowSolver::new(LiveVariables::new(&ssa))
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
-        // local0 should not be live at any point since it's never used
-        // arg0 should be live at entry
-        // This is a basic sanity check - detailed verification depends on var IDs
+        // The constant stored to local0 is never read, so it is live nowhere.
+        let stored = ssa
+            .iter_instructions()
+            .find_map(|(_, _, instr)| match instr.op() {
+                SsaOp::Const { dest, .. } => Some(*dest),
+                _ => None,
+            })
+            .expect("the stored constant");
+        for block in 0..ssa.block_count() {
+            assert!(
+                !results
+                    .in_state(block)
+                    .is_some_and(|live| live.is_live(stored)),
+                "live into block {block}"
+            );
+            assert!(
+                !results
+                    .out_state(block)
+                    .is_some_and(|live| live.is_live(stored)),
+                "live out of block {block}"
+            );
+        }
     }
 
     #[test]
@@ -241,7 +291,13 @@ mod tests {
 
         let analysis = LiveVariables::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // At some point, local0 should be live
         let mut found_live = false;
@@ -429,17 +485,14 @@ mod tests {
         let (_, cfg) = build_cfg(asm).expect("assembles and decodes");
         let ssa = build_ssa(&cfg, &TestTypeProvider::all_i32(0, 2)).expect("SSA construction");
 
-        // Test that reaching definitions converges
-        let rd_analysis = ReachingDefinitions::new(&ssa);
-        let rd_solver = DataFlowSolver::new(rd_analysis);
-        let _rd_results = rd_solver.solve(&ssa, &cfg);
-
-        // Test that liveness converges
-        let lv_analysis = LiveVariables::new(&ssa);
-        let lv_solver = DataFlowSolver::new(lv_analysis);
-        let _lv_results = lv_solver.solve(&ssa, &cfg);
-
-        // If we get here without hanging, the solver converged correctly
+        // Both reach their fixpoints within the default budget.
+        let context = AnalysisContext::new(CilTarget::x64().machine());
+        assert!(DataFlowSolver::new(ReachingDefinitions::new(&ssa))
+            .solve(&ssa, &cfg, &context)
+            .is_ok());
+        assert!(DataFlowSolver::new(LiveVariables::new(&ssa))
+            .solve(&ssa, &cfg, &context)
+            .is_ok());
     }
 
     #[test]
@@ -452,7 +505,13 @@ mod tests {
 
         let analysis = ReachingDefinitions::new(&ssa);
         let solver = DataFlowSolver::new(analysis);
-        let results = solver.solve(&ssa, &cfg);
+        let results = solver
+            .solve(
+                &ssa,
+                &cfg,
+                &AnalysisContext::new(CilTarget::x64().machine()),
+            )
+            .expect("converges");
 
         // Test various access patterns
         assert!(results.in_state(0).is_some());

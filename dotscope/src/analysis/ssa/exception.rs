@@ -47,7 +47,7 @@ pub fn from_exception_handler(handler: &ExceptionHandler) -> SsaExceptionHandler
         try_length: handler.try_length,
         handler_offset: handler.handler_offset,
         handler_length: handler.handler_length,
-        class_token_or_filter,
+        class_token_or_filter: u64::from(class_token_or_filter),
         // Block ranges are established by SSA construction, which is the only
         // place block indices exist; a clause built straight from the method
         // body maps none of them yet.
@@ -61,14 +61,17 @@ pub fn from_exception_handler(handler: &ExceptionHandler) -> SsaExceptionHandler
 
 /// CIL-specific extension methods on `SsaExceptionHandler<CilTarget>`.
 pub trait SsaExceptionHandlerCilExt {
-    /// Returns the class token for EXCEPTION handlers.
+    /// Returns the class token for EXCEPTION handlers; `None` for any other,
+    /// and for a caught type no metadata token states.
     fn class_token(&self) -> Option<Token>;
 }
 
 impl SsaExceptionHandlerCilExt for AnalyssaSsaExceptionHandler<CilTarget> {
     fn class_token(&self) -> Option<Token> {
         if self.flags == ExceptionHandlerFlags::EXCEPTION {
-            Some(Token::new(self.class_token_or_filter))
+            u32::try_from(self.class_token_or_filter)
+                .ok()
+                .map(Token::new)
         } else {
             None
         }
