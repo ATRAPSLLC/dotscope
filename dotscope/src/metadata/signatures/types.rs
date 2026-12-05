@@ -1988,6 +1988,18 @@ pub struct SignatureParameter {
 }
 
 impl SignatureParameter {
+    /// Returns the full name the runtime gives this parameter's type, a by-reference
+    /// parameter's ending in `&` ([`TypeSignature::runtime_name`]).
+    #[must_use]
+    pub fn runtime_name(&self, resolve: &dyn Fn(Token) -> Option<String>) -> String {
+        let base = self.base.runtime_name(resolve);
+        if self.by_ref {
+            format!("{base}&")
+        } else {
+            base
+        }
+    }
+
     /// Adds every type this parameter names to `out`: its custom modifiers' and its type's
     /// (see [`TypeSignature::type_tokens`]).
     pub fn type_tokens(&self, out: &mut impl Extend<Token>) {
@@ -2429,6 +2441,19 @@ pub struct SignatureMethod {
 }
 
 impl SignatureMethod {
+    /// Returns `(P1,P2):R`: the full names the runtime gives the method's parameter types and
+    /// its return type ([`SignatureParameter::runtime_name`]), varargs excluded.
+    #[must_use]
+    pub fn runtime_types(&self, resolve: &dyn Fn(Token) -> Option<String>) -> String {
+        let params = self
+            .params
+            .iter()
+            .map(|parameter| parameter.runtime_name(resolve))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("({params}):{}", self.return_type.runtime_name(resolve))
+    }
+
     /// The signature's first byte (ECMA-335 II.23.2.1-3): the calling convention kind in the
     /// low four bits, then `GENERIC` when the method declares generic parameters, `HASTHIS`
     /// and `EXPLICITTHIS`.
@@ -3785,6 +3810,82 @@ fn modifier_tokens(modifiers: &[CustomModifier], out: &mut impl Extend<Token>) {
 }
 
 impl TypeSignature {
+    /// Returns the full name the runtime gives the type this signature states, with the types
+    /// it names by token spelled by `resolve` (from the assembly's own tables).
+    ///
+    /// A primitive is spelled by its `System` name; a vector as `T[]` and a general array as
+    /// the runtime names it (`T[*]` at rank 1, `T[,]` at rank two, `T[?]` for a rank no array
+    /// has, ECMA-335 II.23.2.13 allowing 1 to 32); a pointer as `T*`; a by-reference as `T&`;
+    /// a generic instantiation as `Base<A,B>`; a type parameter as `!n` and a method
+    /// parameter as `!!n`, as ECMA-335 numbers them; a function pointer as `method (P1,P2):R`
+    /// ([`SignatureMethod::runtime_types`]). Custom modifiers and pinning are not part of the
+    /// name. A token `resolve` cannot name is spelled `?`, and so is a signature element that
+    /// states no type.
+    ///
+    /// The [`Display`](std::fmt::Display) form is C#'s spelling instead, with tokens left as
+    /// numbers.
+    #[must_use]
+    pub fn runtime_name(&self, resolve: &dyn Fn(Token) -> Option<String>) -> String {
+        let named = |token: &Token| resolve(*token).unwrap_or_else(|| "?".to_owned());
+        match self {
+            Self::Void => "System.Void".to_owned(),
+            Self::Boolean => "System.Boolean".to_owned(),
+            Self::Char => "System.Char".to_owned(),
+            Self::I1 => "System.SByte".to_owned(),
+            Self::U1 => "System.Byte".to_owned(),
+            Self::I2 => "System.Int16".to_owned(),
+            Self::U2 => "System.UInt16".to_owned(),
+            Self::I4 => "System.Int32".to_owned(),
+            Self::U4 => "System.UInt32".to_owned(),
+            Self::I8 => "System.Int64".to_owned(),
+            Self::U8 => "System.UInt64".to_owned(),
+            Self::R4 => "System.Single".to_owned(),
+            Self::R8 => "System.Double".to_owned(),
+            Self::I => "System.IntPtr".to_owned(),
+            Self::U => "System.UIntPtr".to_owned(),
+            Self::String => "System.String".to_owned(),
+            Self::Object => "System.Object".to_owned(),
+            Self::TypedByRef => "System.TypedReference".to_owned(),
+            Self::Type => "System.Type".to_owned(),
+            Self::Class(token) | Self::ValueType(token) => named(token),
+            Self::SzArray(array) => format!("{}[]", array.base.runtime_name(resolve)),
+            Self::Array(array) => {
+                let bounds = match array.rank {
+                    1 => "*".to_owned(),
+                    rank @ 2..=32 => {
+                        ",".repeat(usize::try_from(rank.saturating_sub(1)).unwrap_or(0))
+                    }
+                    _ => "?".to_owned(),
+                };
+                format!("{}[{bounds}]", array.base.runtime_name(resolve))
+            }
+            Self::Ptr(pointer) => format!("{}*", pointer.base.runtime_name(resolve)),
+            Self::ByRef(inner) => format!("{}&", inner.runtime_name(resolve)),
+            Self::Pinned(inner) => inner.runtime_name(resolve),
+            Self::ModifiedRequired(_, base) | Self::ModifiedOptional(_, base) => {
+                base.runtime_name(resolve)
+            }
+            Self::GenericInst(base, args) => format!(
+                "{}<{}>",
+                base.runtime_name(resolve),
+                args.iter()
+                    .map(|arg| arg.runtime_name(resolve))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Self::GenericParamType(index) => format!("!{index}"),
+            Self::GenericParamMethod(index) => format!("!!{index}"),
+            Self::FnPtr(method) => format!("method {}", method.runtime_types(resolve)),
+            Self::Sentinel
+            | Self::Unknown
+            | Self::Internal
+            | Self::Modifier
+            | Self::Boxed
+            | Self::Reserved
+            | Self::Field => "?".to_owned(),
+        }
+    }
+
     /// Adds every type this signature names to `out`: the TypeDef, TypeRef and TypeSpec
     /// tokens of its classes and value types (ECMA-335 II.23.2.8), of generic instantiations
     /// and their arguments, of element types and their custom modifiers, of function pointer
@@ -4283,6 +4384,102 @@ mod tests {
             is_required: true,
             modifier_type: Token::new(token),
         }
+    }
+
+    /// **A type is named as the runtime names it.** Every family of signature: a primitive by
+    /// its `System` name, a token through the resolver (`?` where it names nothing), a vector,
+    /// an array at rank 1, 2 and a rank no array has, a pointer, a by-reference, a generic
+    /// instantiation and its parameters, a function pointer, and a modifier and a pin, which
+    /// the name leaves out.
+    #[test]
+    fn runtime_name_spells_every_signature_family() {
+        let resolve =
+            |token: Token| (token.value() == 0x0200_0002).then(|| "N.Outer/Inner".to_owned());
+        let class = TypeSignature::Class(Token::new(0x0200_0002));
+        let name = |signature: TypeSignature| signature.runtime_name(&resolve);
+        assert_eq!(name(TypeSignature::I4), "System.Int32");
+        assert_eq!(name(TypeSignature::U), "System.UIntPtr");
+        assert_eq!(name(TypeSignature::TypedByRef), "System.TypedReference");
+        assert_eq!(name(class.clone()), "N.Outer/Inner");
+        assert_eq!(name(TypeSignature::ValueType(Token::new(0x0100_0009))), "?");
+        assert_eq!(
+            name(TypeSignature::SzArray(SignatureSzArray {
+                base: Box::new(TypeSignature::String),
+                ..SignatureSzArray::default()
+            })),
+            "System.String[]"
+        );
+        let array = |rank| {
+            name(TypeSignature::Array(SignatureArray {
+                base: Box::new(TypeSignature::R8),
+                rank,
+                ..SignatureArray::default()
+            }))
+        };
+        assert_eq!(array(1), "System.Double[*]");
+        assert_eq!(array(2), "System.Double[,]");
+        assert_eq!(array(3), "System.Double[,,]");
+        assert_eq!(array(0), "System.Double[?]");
+        assert_eq!(array(33), "System.Double[?]");
+        assert_eq!(
+            name(TypeSignature::Ptr(SignaturePointer {
+                base: Box::new(TypeSignature::U1),
+                ..SignaturePointer::default()
+            })),
+            "System.Byte*"
+        );
+        assert_eq!(
+            name(TypeSignature::ByRef(Box::new(class.clone()))),
+            "N.Outer/Inner&"
+        );
+        assert_eq!(
+            name(TypeSignature::GenericInst(
+                Box::new(class.clone()),
+                vec![
+                    TypeSignature::GenericParamType(0),
+                    TypeSignature::GenericParamMethod(1)
+                ],
+            )),
+            "N.Outer/Inner<!0,!!1>"
+        );
+        assert_eq!(
+            name(TypeSignature::ModifiedOptional(
+                vec![modifier(0x0100_0001)],
+                Box::new(TypeSignature::I8),
+            )),
+            "System.Int64"
+        );
+        assert_eq!(
+            name(TypeSignature::Pinned(Box::new(TypeSignature::Char))),
+            "System.Char"
+        );
+        let method = SignatureMethod {
+            return_type: SignatureParameter {
+                base: TypeSignature::Void,
+                ..SignatureParameter::default()
+            },
+            params: vec![
+                SignatureParameter {
+                    base: TypeSignature::I4,
+                    by_ref: true,
+                    ..SignatureParameter::default()
+                },
+                SignatureParameter {
+                    base: class,
+                    ..SignatureParameter::default()
+                },
+            ],
+            ..SignatureMethod::default()
+        };
+        assert_eq!(
+            method.runtime_types(&resolve),
+            "(System.Int32&,N.Outer/Inner):System.Void"
+        );
+        assert_eq!(
+            name(TypeSignature::FnPtr(Box::new(method))),
+            "method (System.Int32&,N.Outer/Inner):System.Void"
+        );
+        assert_eq!(name(TypeSignature::Sentinel), "?");
     }
 
     /// Every place a signature can name a type: a class, a value type, a generic
