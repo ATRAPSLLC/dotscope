@@ -604,10 +604,14 @@ fn is_effectful(op: &SsaOp) -> bool {
 }
 
 /// Whether two effectful operations may run in either order: neither calls,
-/// fences or does something opaque, at most one may trap, and neither writes
-/// memory the other reads or writes.
+/// fences or does something opaque, neither is an event in the order of the
+/// function's effects (a volatile or atomic access), at most one may trap, and
+/// neither writes memory the other reads or writes.
 fn commute(a: &SsaOp, b: &SsaOp) -> bool {
     let (ea, eb) = (a.effects(), b.effects());
+    if ea.is_ordered() || eb.is_ordered() {
+        return false;
+    }
     let barrier = |kind: SsaEffectKind| {
         !matches!(
             kind,
@@ -2134,7 +2138,40 @@ fn writes_memory(mnemonic: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use analyssa::ir::ops::AccessQualifiers;
+
     use super::*;
+    use crate::{analysis::FieldRef, metadata::token::Token};
+
+    /// **An ordered access keeps its place among the effects.** A read that
+    /// is no event in their order trades places with an operation that
+    /// touches no memory and cannot trap; a volatile read takes part in the
+    /// order of the function's effects, and keeps its place beside it, either
+    /// way round.
+    #[test]
+    fn an_ordered_access_does_not_commute() {
+        let read = |volatile: bool| SsaOp::LoadStaticField {
+            dest: SsaVarId::from_index(1),
+            field: FieldRef::new(Token::new(0x0400_0001)),
+            access: AccessQualifiers {
+                volatile,
+                ..AccessQualifiers::FLAT
+            },
+        };
+        let constant = SsaOp::Const {
+            dest: SsaVarId::from_index(2),
+            value: ConstValue::I32(7),
+        };
+        assert!(commute(&read(false), &constant), "a plain read commutes");
+        assert!(
+            !commute(&read(true), &constant),
+            "a volatile read stays first"
+        );
+        assert!(
+            !commute(&constant, &read(true)),
+            "a volatile read stays second"
+        );
+    }
 
     /// Every set operation agrees with a `BTreeSet` over long runs of mixed operations, sets of
     /// hundreds of values included, and the set stays sorted and free of duplicates.
