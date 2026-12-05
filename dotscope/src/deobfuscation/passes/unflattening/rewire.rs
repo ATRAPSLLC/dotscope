@@ -46,7 +46,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use analyssa::{
-    ir::function::{SsaEditOptions, SsaEditor, SsaRollbackPolicy, StorageSlots, ValueUpdate},
+    ir::function::{SsaEditOptions, SsaEditor, StorageSlots, ValueUpdate},
     BitSet,
 };
 
@@ -104,44 +104,39 @@ pub fn apply_rewires(
     dispatchers: &BTreeSet<usize>,
 ) -> analyssa::Result<usize> {
     let mut applied = 0usize;
-    ssa.edit(
-        SsaEditOptions::new()
-            .with_verify(true)
-            .with_rollback(SsaRollbackPolicy::OnFailure),
-        |editor| {
-            let before = editor.function().clone();
-            let (plans, dead) = plan_rewires(editor, &before, rewires, dispatchers);
-            if plans.is_empty() {
-                return Ok(());
+    ssa.edit(SsaEditOptions::new().with_verify(true), |editor| {
+        let before = editor.function().clone();
+        let (plans, dead) = plan_rewires(editor, &before, rewires, dispatchers);
+        if plans.is_empty() {
+            return Ok(());
+        }
+        // The state the cases compute for the dispatcher goes nowhere once
+        // the edges that carried it are gone; left in place, it would read
+        // the dispatcher's values on paths that no longer pass it.
+        for (block_idx, instr_idx) in dead {
+            editor.nop_instruction(block_idx, instr_idx)?;
+        }
+        let mut updates: BTreeMap<SsaVarId, Vec<(usize, SsaVarId)>> = BTreeMap::new();
+        for plan in &plans {
+            let site = apply_plan(editor, plan)?;
+            for (&value, &held) in &plan.holds {
+                updates.entry(value).or_default().push((site, held));
             }
-            // The state the cases compute for the dispatcher goes nowhere once
-            // the edges that carried it are gone; left in place, it would read
-            // the dispatcher's values on paths that no longer pass it.
-            for (block_idx, instr_idx) in dead {
-                editor.nop_instruction(block_idx, instr_idx)?;
-            }
-            let mut updates: BTreeMap<SsaVarId, Vec<(usize, SsaVarId)>> = BTreeMap::new();
-            for plan in &plans {
-                let site = apply_plan(editor, plan)?;
-                for (&value, &held) in &plan.holds {
-                    updates.entry(value).or_default().push((site, held));
-                }
-            }
-            applied = plans.len();
+        }
+        applied = plans.len();
 
-            // The phis the bypassed blocks keep still name the edges that left
-            // them; those edges are gone.
-            let blocks = editor.function().block_count();
-            let _ = editor.prune_phi_operands(&BitSet::full(blocks));
-            let updates: Vec<ValueUpdate> = updates
-                .into_iter()
-                .map(|(value, definitions)| ValueUpdate { value, definitions })
-                .collect();
-            editor.reconstruct_values(&updates)?;
-            editor.declare_repaired();
-            Ok(())
-        },
-    )?;
+        // The phis the bypassed blocks keep still name the edges that left
+        // them; those edges are gone.
+        let blocks = editor.function().block_count();
+        let _ = editor.prune_phi_operands(&BitSet::full(blocks));
+        let updates: Vec<ValueUpdate> = updates
+            .into_iter()
+            .map(|(value, definitions)| ValueUpdate { value, definitions })
+            .collect();
+        editor.reconstruct_values(&updates)?;
+        editor.declare_repaired();
+        Ok(())
+    })?;
     Ok(applied)
 }
 

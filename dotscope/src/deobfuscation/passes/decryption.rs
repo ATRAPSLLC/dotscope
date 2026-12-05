@@ -1090,7 +1090,7 @@ impl SsaPass<CilTarget, CompilerContext> for DecryptionPass {
                 any_changed = true;
             }
             if !sm_changes.is_empty() {
-                ctx.events.merge(&sm_changes);
+                ctx.events.merge(sm_changes);
             }
             claimed = sm_claimed;
             // Fall through to normal-mode processing to catch any remaining
@@ -1249,7 +1249,7 @@ impl SsaPass<CilTarget, CompilerContext> for DecryptionPass {
         // Determine if actual transformations were made
         let normal_changed = changes.iter().any(|e| e.kind.is_transformation());
         if !changes.is_empty() {
-            ctx.events.merge(&changes);
+            ctx.events.merge(changes);
         }
         Ok(any_changed || normal_changed)
     }

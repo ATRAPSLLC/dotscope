@@ -33,13 +33,16 @@
 
 use std::collections::{hash_map::Entry, HashMap, HashSet, VecDeque};
 
-use analyssa::{analysis::WorkBudget, graph::NodeId};
+use analyssa::{
+    analysis::{AnalysisContext, WorkBudget},
+    graph::NodeId,
+};
 use dashmap::DashSet;
 
 use crate::{
     analysis::{
-        ConstValue, PhiTaintMode, SsaFunction, SsaInstruction, SsaOp, SsaOpCilExt, SsaVarId,
-        TaintAnalysis, TaintConfig,
+        CilTarget, ConstValue, PhiTaintMode, SsaFunction, SsaInstruction, SsaOp, SsaOpCilExt,
+        SsaVarId, TaintAnalysis, TaintConfig,
     },
     assembly::Operand,
     compiler::CompilerContext,
@@ -908,6 +911,9 @@ pub fn find_call_sites(
 ) -> Vec<DetectedCallSite> {
     let decryptor_set: HashSet<_> = decryptor_tokens.iter().copied().collect();
     let call_sites: boxcar::Vec<DetectedCallSite> = boxcar::Vec::new();
+    // The context every argument's taint runs in: the assembly's machine,
+    // within the budget.
+    let context = AnalysisContext::new(CilTarget::of(assembly).machine()).with_budget(*budget);
 
     for method_entry in assembly.methods() {
         let method = method_entry.value();
@@ -945,7 +951,7 @@ pub fn find_call_sites(
                 };
 
                 // Use backward taint analysis to trace the argument's data flow
-                match analyze_argument_dataflow(&ssa, arg_var, budget) {
+                match analyze_argument_dataflow(&ssa, arg_var, &context) {
                     ArgumentAnalysis::DirectConstant(_) => {
                         // Normal mode: direct constant key
                         call_sites.push(DetectedCallSite::direct(method.token));
@@ -1014,7 +1020,7 @@ enum ArgumentAnalysis {
 fn analyze_argument_dataflow(
     ssa: &SsaFunction,
     arg_var: SsaVarId,
-    budget: &WorkBudget,
+    context: &AnalysisContext<'_>,
 ) -> ArgumentAnalysis {
     // Quick check: if it's already a constant, we're done
     if let Some(key) = get_i32_constant(ssa, arg_var) {
@@ -1028,9 +1034,9 @@ fn analyze_argument_dataflow(
         phi_mode: PhiTaintMode::TaintAllOperands,
     };
 
-    let mut taint = TaintAnalysis::new(config, budget);
+    let mut taint = TaintAnalysis::new(config);
     taint.add_tainted_var(arg_var);
-    taint.propagate(ssa);
+    taint.propagate(ssa, context);
 
     // Collect all tainted operations for analysis
     let mut has_xor_with_const = None;

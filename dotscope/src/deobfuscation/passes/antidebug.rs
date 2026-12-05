@@ -54,7 +54,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use analyssa::ir::function::{SsaEditOptions, SsaRollbackPolicy};
+use analyssa::{ir::function::SsaEditOptions, scheduling::SsaPassHost};
 
 use crate::{
     analysis::{
@@ -215,7 +215,7 @@ impl SsaPass<CilTarget, CompilerContext> for SentinelTaintRemovalPass {
                 backward: false,
                 phi_mode: PhiTaintMode::NoPropagation,
             })
-            .analyze(ssa, &host.budget());
+            .analyze(ssa, &SsaPassHost::context(host));
         if taint.tainted_instr_count() == 0 {
             return Ok(false);
         }
@@ -294,51 +294,48 @@ impl SsaPass<CilTarget, CompilerContext> for SentinelTaintRemovalPass {
         // reconstruction.
         let mut neutralized = 0usize;
         let mut neutralized_tokens: Vec<Token> = Vec::new();
-        ssa.edit(
-            SsaEditOptions::new().with_rollback(SsaRollbackPolicy::OnFailure),
-            |editor| {
-                for &(block_idx, phi_idx) in removable_phis.iter().rev() {
-                    let present = editor
-                        .function()
-                        .block(block_idx)
-                        .is_some_and(|block| phi_idx < block.phi_nodes().len());
-                    if present {
-                        editor.remove_phi(block_idx, phi_idx)?;
-                        neutralized = neutralized.saturating_add(1);
-                    }
-                }
-                let mut folds: Vec<(usize, usize)> = Vec::new();
-                for &(block_idx, instr_idx) in &removable_instrs {
-                    let Some(instr) = editor
-                        .function()
-                        .block(block_idx)
-                        .and_then(|block| block.instruction(instr_idx))
-                    else {
-                        continue;
-                    };
-                    // Record metadata tokens before neutralizing
-                    if let Some((method_token, _)) = instr.op().method_call() {
-                        neutralized_tokens.push(method_token);
-                    }
-                    if instr.is_terminator() {
-                        if let Some(&(_, _, target)) = branch_redirects
-                            .iter()
-                            .find(|&&(bi, ii, _)| bi == block_idx && ii == instr_idx)
-                        {
-                            folds.push((block_idx, target));
-                        }
-                    } else {
-                        editor.nop_instruction(block_idx, instr_idx)?;
-                        neutralized = neutralized.saturating_add(1);
-                    }
-                }
-                for (block_idx, target) in folds {
-                    editor.fold_terminator_pruning_phis(block_idx, SsaOp::Jump { target })?;
+        ssa.edit(SsaEditOptions::new(), |editor| {
+            for &(block_idx, phi_idx) in removable_phis.iter().rev() {
+                let present = editor
+                    .function()
+                    .block(block_idx)
+                    .is_some_and(|block| phi_idx < block.phi_nodes().len());
+                if present {
+                    editor.remove_phi(block_idx, phi_idx)?;
                     neutralized = neutralized.saturating_add(1);
                 }
-                Ok(())
-            },
-        )?;
+            }
+            let mut folds: Vec<(usize, usize)> = Vec::new();
+            for &(block_idx, instr_idx) in &removable_instrs {
+                let Some(instr) = editor
+                    .function()
+                    .block(block_idx)
+                    .and_then(|block| block.instruction(instr_idx))
+                else {
+                    continue;
+                };
+                // Record metadata tokens before neutralizing
+                if let Some((method_token, _)) = instr.op().method_call() {
+                    neutralized_tokens.push(method_token);
+                }
+                if instr.is_terminator() {
+                    if let Some(&(_, _, target)) = branch_redirects
+                        .iter()
+                        .find(|&&(bi, ii, _)| bi == block_idx && ii == instr_idx)
+                    {
+                        folds.push((block_idx, target));
+                    }
+                } else {
+                    editor.nop_instruction(block_idx, instr_idx)?;
+                    neutralized = neutralized.saturating_add(1);
+                }
+            }
+            for (block_idx, target) in folds {
+                editor.fold_terminator_pruning_phis(block_idx, SsaOp::Jump { target })?;
+                neutralized = neutralized.saturating_add(1);
+            }
+            Ok(())
+        })?;
         for token in neutralized_tokens {
             ctx.neutralized_tokens.insert(token);
         }

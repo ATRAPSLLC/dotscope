@@ -1496,7 +1496,7 @@ mod tests {
     use crate::{
         analysis::{
             AccessQualifiers, DefSite, FieldRef, PhiOperand, SsaBlock, SsaInstruction, SsaType,
-            VariableOrigin,
+            SwitchCases, VariableOrigin,
         },
         deobfuscation::passes::unflattening::rewire::apply_rewires,
     };
@@ -1560,7 +1560,7 @@ mod tests {
             block.add_phi(phi);
             block.add_instruction(SsaInstruction::synthetic(SsaOp::Switch {
                 value: state,
-                targets: vec![4, 3],
+                cases: SwitchCases::dense(vec![4, 3]),
                 default: 1,
             }));
         }

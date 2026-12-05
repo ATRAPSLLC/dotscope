@@ -44,7 +44,7 @@ use std::{
     sync::{Arc, RwLockReadGuard},
 };
 
-use analyssa::ir::function::{SsaEditOptions, SsaRollbackPolicy};
+use analyssa::ir::function::SsaEditOptions;
 use dashmap::DashSet;
 use log::debug;
 
@@ -624,26 +624,23 @@ impl SsaPass<CilTarget, CompilerContext> for OpaqueFieldPredicatePass {
         // stands. A fold only removes an edge, which
         // `fold_terminator_pruning_phis` repairs by pruning the dropped
         // successor's operand, so no value needs reconstructing.
-        ssa.edit(
-            SsaEditOptions::new().with_rollback(SsaRollbackPolicy::OnFailure),
-            |editor| {
-                // Sentinel call replacements: Call → Const (Variant B non-branch uses)
-                // and const replacements: LoadField → Const (Variant A field injection)
-                for (block_idx, instr_idx, new_op) in
-                    sentinel_call_replacements.iter().chain(&const_replacements)
-                {
-                    editor.replace_instruction_op(*block_idx, *instr_idx, new_op.clone())?;
-                }
-                // Branch → Jump (Variant A + Variant B direct branches)
-                for &(block_idx, target) in &replacements {
-                    editor.fold_terminator_pruning_phis(block_idx, SsaOp::Jump { target })?;
-                }
-                // NOP out the LoadStaticField instructions nothing reads any more
-                let loads = static_loads_of(editor.function(), &replaced_object_vars);
-                editor.remove_unread_instructions(loads);
-                Ok(())
-            },
-        )?;
+        ssa.edit(SsaEditOptions::new(), |editor| {
+            // Sentinel call replacements: Call → Const (Variant B non-branch uses)
+            // and const replacements: LoadField → Const (Variant A field injection)
+            for (block_idx, instr_idx, new_op) in
+                sentinel_call_replacements.iter().chain(&const_replacements)
+            {
+                editor.replace_instruction_op(*block_idx, *instr_idx, new_op.clone())?;
+            }
+            // Branch → Jump (Variant A + Variant B direct branches)
+            for &(block_idx, target) in &replacements {
+                editor.fold_terminator_pruning_phis(block_idx, SsaOp::Jump { target })?;
+            }
+            // NOP out the LoadStaticField instructions nothing reads any more
+            let loads = static_loads_of(editor.function(), &replaced_object_vars);
+            editor.remove_unread_instructions(loads);
+            Ok(())
+        })?;
 
         for &(block_idx, target) in &replacements {
             ctx.events

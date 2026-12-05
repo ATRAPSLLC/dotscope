@@ -455,7 +455,7 @@ mod tests {
     use crate::{
         analysis::{
             CmpKind, ConstValue, DefSite, PhiNode, PhiOperand, SsaBlock, SsaFunction,
-            SsaInstruction, SsaOp, SsaType, SsaVarId, VariableOrigin,
+            SsaInstruction, SsaOp, SsaType, SsaVarId, SwitchCases, VariableOrigin,
         },
         assembly::InstructionAssembler,
         deobfuscation::{
@@ -492,7 +492,7 @@ mod tests {
         }));
         b1.add_instruction(SsaInstruction::synthetic(SsaOp::Switch {
             value: switch_var,
-            targets: vec![2, 3],
+            cases: SwitchCases::dense(vec![2, 3]),
             default: 4,
         }));
         ssa.add_block(b1);
@@ -701,7 +701,7 @@ mod tests {
             1,
             vec![SsaOp::Switch {
                 value: state_merged,
-                targets: vec![3, 7, 8],
+                cases: SwitchCases::dense(vec![3, 7, 8]),
                 default: 2,
             }],
         );
@@ -869,7 +869,7 @@ mod tests {
             1,
             vec![SsaOp::Switch {
                 value: state,
-                targets: vec![3, 4],
+                cases: SwitchCases::dense(vec![3, 4]),
                 default: 2,
             }],
         );
@@ -988,7 +988,7 @@ mod tests {
                 },
                 SsaOp::Switch {
                     value: decoded,
-                    targets: vec![3, 4],
+                    cases: SwitchCases::dense(vec![3, 4]),
                     default: 2,
                 },
             ],

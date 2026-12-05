@@ -35,7 +35,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use analyssa::{
-    analysis::WorkBudget,
+    analysis::AnalysisContext,
     events::Event,
     ir::function::SsaEditOptions,
     scheduling::{FunctionPass, PassEnv},
@@ -262,18 +262,19 @@ impl<'a> NeutralizationPass<'a> {
     /// # Arguments
     ///
     /// * `ssa` - The SSA function to neutralize. Modified in place.
-    /// * `budget` - The work budget the taint propagation runs under.
+    /// * `context` - The context the taint propagation runs in: its budget
+    ///   bounds it and its interrupt stops it.
     ///
     /// # Returns
     ///
     /// The number of elements neutralized (instructions + PHIs + branch conversions).
-    fn neutralize_method(&self, ssa: &mut SsaFunction, budget: &WorkBudget) -> usize {
+    fn neutralize_method(&self, ssa: &mut SsaFunction, context: &AnalysisContext<'_>) -> usize {
         if self.removed_tokens.is_empty() {
             return 0;
         }
 
         // Run taint analysis to find all instructions dependent on removed tokens
-        let taint = find_token_dependencies(ssa, self.removed_tokens.iter().copied(), budget);
+        let taint = find_token_dependencies(ssa, self.removed_tokens.iter().copied(), context);
         if taint.tainted_instr_count() == 0 && taint.tainted_phis().is_empty() {
             return 0;
         }
@@ -421,8 +422,8 @@ impl<'a> NeutralizationPass<'a> {
             Ok(())
         });
         if result.is_err() {
-            // Restored or recorded by the session; reported as no change so the
-            // caller's transaction keeps the function it had.
+            // The refused session restored the function; reported as no
+            // change, which it is.
             return 0;
         }
 
@@ -450,7 +451,7 @@ impl FunctionPass<CilTarget> for NeutralizationPass<'_> {
     }
 
     fn run(&self, ssa: &mut SsaFunction, env: &PassEnv<'_, CilTarget>) -> analyssa::Result<bool> {
-        let neutralized = self.neutralize_method(ssa, env.context().budget());
+        let neutralized = self.neutralize_method(ssa, env.context());
 
         if neutralized > 0 {
             // Pushed rather than built through the fluent recorder: an
@@ -475,10 +476,12 @@ impl FunctionPass<CilTarget> for NeutralizationPass<'_> {
 mod tests {
     use std::collections::HashSet;
 
+    use analyssa::analysis::AnalysisContext;
+
     use crate::{
         analysis::{
-            CallData, Callee, ConstValue, MethodRef, SsaBlock, SsaFunction, SsaInstruction, SsaOp,
-            SsaType, SsaVarId, WorkBudget,
+            CallData, Callee, CilTarget, ConstValue, MethodRef, SsaBlock, SsaFunction,
+            SsaInstruction, SsaOp, SsaType, SsaVarId,
         },
         deobfuscation::passes::NeutralizationPass,
         metadata::token::Token,
@@ -543,7 +546,8 @@ mod tests {
         removed.insert(method_token);
 
         let pass = NeutralizationPass::new(&removed);
-        let count = pass.neutralize_method(&mut ssa, &WorkBudget::DEFAULT);
+        let count =
+            pass.neutralize_method(&mut ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // Should have neutralized the call and the add (which depends on call result)
         // The const and return should remain (const is independent, return is terminator)
@@ -591,8 +595,8 @@ mod tests {
         let mut removed = HashSet::new();
         removed.insert(method_token);
 
-        let count =
-            NeutralizationPass::new(&removed).neutralize_method(&mut ssa, &WorkBudget::DEFAULT);
+        let count = NeutralizationPass::new(&removed)
+            .neutralize_method(&mut ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         assert_eq!(
             count, 0,
@@ -612,7 +616,8 @@ mod tests {
         removed.insert(field_token);
 
         let pass = NeutralizationPass::new(&removed);
-        let count = pass.neutralize_method(&mut ssa, &WorkBudget::DEFAULT);
+        let count =
+            pass.neutralize_method(&mut ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // Nothing should be neutralized
         assert_eq!(count, 0);

@@ -176,14 +176,16 @@ impl Dispatcher {
         let (block_idx, instr_idx) = self.locate(ssa)?;
         let SsaOp::Switch {
             value,
-            targets,
+            cases,
             default,
         } = ssa.block(block_idx)?.instructions().get(instr_idx)?.op()
         else {
             return None;
         };
+        // A dispatcher indexes its cases from zero, as a CIL `switch` does.
+        let targets = cases.as_indexed()?;
 
-        let mut refreshed = Self::new(block_idx, *value, targets.clone(), *default);
+        let mut refreshed = Self::new(block_idx, *value, targets.to_vec(), *default);
         if let Some(id) = self.switch_instr {
             refreshed = refreshed.with_switch_instr(id);
         }
@@ -558,9 +560,9 @@ pub fn analyze_switch_dispatcher(ssa: &SsaFunction, block_idx: usize) -> Option<
     let (switch_var, targets, default) = match switch_instr.op() {
         SsaOp::Switch {
             value,
-            targets,
+            cases,
             default,
-        } => (*value, targets.clone(), *default),
+        } => (*value, cases.as_indexed()?.to_vec(), *default),
         _ => return None,
     };
 
