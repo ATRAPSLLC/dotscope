@@ -45,9 +45,7 @@ dependencies = [
 
 [[package]]
 name = "analyssa"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f182911ddfa5d4a2c2a62d46e7f24c13c9fcc6525b139022d18b7b0db16b8c6f"
+version = "0.8.0"
 dependencies = [
  "boxcar",
  "dashmap",
