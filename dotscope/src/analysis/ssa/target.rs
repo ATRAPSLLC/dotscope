@@ -266,22 +266,6 @@ impl Target for CilTarget {
         t.size_bytes().map(|b| b.saturating_mul(8))
     }
 
-    fn operand_width(t: &Self::Type) -> Option<u32> {
-        // An operation reads an integer at its own type's width, as every
-        // analysis reads it: the lift states the `int32` the evaluation stack
-        // holds a narrower integer as wherever an operation computes with it
-        // (`SsaConverter::widen_stack_reads`), so a `byte` mixed
-        // with an `int32` is a lift defect the verifier reports. `native int`
-        // mixes with `int32`, a float computes in the runtime's own `F`
-        // (ECMA-335 III.1.5), and a `bool` is a truth value, 0 or 1 at any
-        // width, so none of them has a width to agree on.
-        if t.is_float() || *t == SsaType::Bool {
-            None
-        } else {
-            Self::bit_width(t)
-        }
-    }
-
     fn instruction_mnemonic(instr: &Self::OriginalInstruction) -> &'static str {
         instr.mnemonic
     }
@@ -318,6 +302,16 @@ impl Target for CilTarget {
         // collapsing every unresolved field onto one cell.
         let token = field.token().value();
         (token != 0).then_some(token)
+    }
+
+    fn static_access_runs_initializer(_field: &Self::FieldRef) -> bool {
+        // ECMA-335 §II.10.5.3.1: a type's initializer runs on its first static
+        // access - at the access itself, or at any earlier time under
+        // `beforefieldinit` - and an exception it raises reaches the access as
+        // `TypeInitializationException`. Which types have an initializer
+        // needs the assembly, which this associated function has no access
+        // to, so every static field is one an initializer may guard.
+        true
     }
 
     fn result_type_for_const(value: &ConstValue<Self>) -> Option<Self::Type> {
@@ -713,7 +707,8 @@ mod tests {
 
         assert!(CilTarget::is_integer(&SsaType::Char));
         assert!(CilTarget::is_integer(&SsaType::Bool));
-        let collapsed = analyssa::analysis::reshape::collapse_reshape(&ssa, &op);
+        let allowance = analyssa::analysis::Allowance::new(analyssa::analysis::WorkBudget::DEFAULT);
+        let collapsed = analyssa::analysis::reshape::collapse_reshape(&ssa, &op, &allowance);
         assert!(
             !matches!(collapsed, Some(SsaOp::Bitcast { .. })),
             "a char narrowed to a short is an integer conversion: {collapsed:?}"
@@ -721,10 +716,12 @@ mod tests {
     }
 
     /// An operation computes over its operands at their own types' widths: a
-    /// `byte` or `char` against an `int32` is two widths, which the lift never
-    /// writes (it states the `int32` the evaluation stack holds a narrow value
-    /// as), while `int32` against `native int` and `float32` against `float64`
-    /// mix as CIL mixes them; `int32` against `int64` does not.
+    /// `byte`, `char` or `bool` against an `int32` is two widths, and so is a
+    /// `float32` against a `float64`, which the lift never writes (it states the
+    /// `int32` the evaluation stack holds a narrow integer as, and the `float64`
+    /// a `float32` computes as beside one); `int32` against `native int` mix as
+    /// CIL mixes them, a `native int` having no fixed width; `int32` against
+    /// `int64` does not.
     #[test]
     fn operands_compute_at_their_own_width() {
         /// Verifies `dest = left xor right` (a comparison when `compare`),
@@ -776,7 +773,9 @@ mod tests {
         assert!(mismatched(true, SsaType::I16, SsaType::U8));
         assert!(!mismatched(true, SsaType::U8, SsaType::I8));
         assert!(!mismatched(false, SsaType::I32, SsaType::NativeInt));
-        assert!(!mismatched(true, SsaType::F32, SsaType::F64));
+        assert!(mismatched(true, SsaType::F32, SsaType::F64));
+        assert!(mismatched(false, SsaType::Bool, SsaType::I32));
+        assert!(!mismatched(true, SsaType::F64, SsaType::F64));
         assert!(mismatched(false, SsaType::I32, SsaType::I64));
         assert!(mismatched(true, SsaType::U16, SsaType::I64));
     }

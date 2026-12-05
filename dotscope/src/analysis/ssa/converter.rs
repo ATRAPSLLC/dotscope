@@ -45,7 +45,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
 };
 
 use analyssa::{
@@ -1910,6 +1910,12 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
     /// constant in range, a comparison, or a value whose own type fits the
     /// slot. A `bool` slot is left alone: compilers only store 0 or 1 into one,
     /// and a conversion to `bool` is not an integer conversion CIL has.
+    ///
+    /// A float stored into a slot of the other float width converts to it: the
+    /// evaluation stack's `F` holds either (ECMA-335 III.1.1), and the store
+    /// rounds a `float64` to a `float32` slot, or extends a `float32` into a
+    /// `float64` one. Decomposed as a copy, the slot's value would be of a width
+    /// it does not have.
     fn make_narrow_stores_explicit(&mut self) {
         /// The values a narrow integer type holds.
         fn range(ty: &SsaType) -> Option<(i128, i128)> {
@@ -1946,6 +1952,31 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                     continue;
                 }
                 let slot_type = self.function.origin_type(origin);
+                let float_store = self.function.variable(src).and_then(|var| {
+                    let src_type = var.var_type();
+                    (src_type.is_float() && slot_type.is_float() && *src_type != slot_type).then(
+                        || {
+                            SsaOp::conversion_between(
+                                dest,
+                                src,
+                                slot_type.clone(),
+                                Some(src_type),
+                                false,
+                                false,
+                            )
+                        },
+                    )
+                });
+                if let Some(conversion) = float_store {
+                    if let Some(instr) = self
+                        .function
+                        .block_mut(block_idx)
+                        .and_then(|block| block.instructions_mut().get_mut(instr_idx))
+                    {
+                        instr.set_op(conversion);
+                    }
+                    continue;
+                }
                 let Some((min, max)) = range(&slot_type) else {
                     continue;
                 };
@@ -2093,18 +2124,36 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
         }
     }
 
-    /// The extension of `value`, an integer narrower than `int32`, by its own signedness to
-    /// the `int32` the evaluation stack holds it as, read by the instruction at `instr_idx`
-    /// of `block_idx`: the instruction and the value it defines.
+    /// The extension of `value` to what the operation reading it computes with, read by the
+    /// instruction at `instr_idx` of `block_idx`: the instruction and the value it defines.
+    ///
+    /// An integer narrower than `int32` extends by its own signedness to the `int32` the
+    /// evaluation stack holds it as. A `float32` extends to `float64`: both are the stack's
+    /// one floating type `F` (ECMA-335 III.1.1), and an operation over the two computes in
+    /// `float64`, which holds every `float32` exactly.
+    ///
+    /// `ty` is the type `value` holds, which a value construction has yet to resolve does not
+    /// carry: the `float32` a predecessor leaves on the stack ([`Self::stack_entry_floats`]).
     fn stack_widening(
         function: &mut SsaFunction,
         value: SsaVarId,
+        ty: &SsaType,
         block_idx: usize,
         instr_idx: usize,
     ) -> Option<(SsaInstruction, SsaVarId)> {
-        let (_, unsigned) = function
-            .variable(value)
-            .and_then(|variable| Self::narrow_integer(variable.var_type()))?;
+        if *ty == SsaType::F32 {
+            let widened = function.create_variable(
+                VariableOrigin::Phi,
+                0,
+                DefSite::instruction(block_idx, instr_idx),
+                SsaType::F64,
+            );
+            let conversion =
+                SsaOp::conversion_between(widened, value, SsaType::F64, Some(ty), false, false);
+            let instr = SsaInstruction::synthetic(conversion).with_result_type(SsaType::F64);
+            return Some((instr, widened));
+        }
+        let (_, unsigned) = Self::narrow_integer(ty)?;
         let widened = function.create_variable(
             VariableOrigin::Phi,
             0,
@@ -2122,22 +2171,118 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
         Some((instr, widened))
     }
 
-    /// The narrow integers the instruction `op` computes with ([`Self::stack_operands`]),
-    /// each once.
-    fn narrow_stack_reads(function: &SsaFunction, op: &SsaOp) -> Vec<SsaVarId> {
-        let type_of = |var: SsaVarId| function.variable(var).map(|v| v.var_type().clone());
-        let mut reads: Vec<SsaVarId> = Self::stack_operands(op, &type_of)
+    /// The values the instruction `op` reads narrower than it computes
+    /// ([`Self::stack_operands`]), each once: the narrow integers, and a `float32` where the
+    /// operation computes with a `float64`, a value it reads or the one it defines.
+    ///
+    /// Each read comes with the type it is read at, as `type_of` gives it.
+    fn narrow_stack_reads(
+        op: &SsaOp,
+        type_of: &impl Fn(SsaVarId) -> Option<SsaType>,
+    ) -> Vec<StackRead> {
+        let computes_in_float64 = op
+            .uses()
             .into_iter()
-            .filter(|var| {
-                type_of(*var)
-                    .as_ref()
-                    .and_then(Self::narrow_integer)
-                    .is_some()
+            .chain(op.dest())
+            .any(|var| type_of(var) == Some(SsaType::F64));
+        let mut reads: Vec<StackRead> = Self::stack_operands(op, type_of)
+            .into_iter()
+            .filter_map(|var| {
+                let ty = type_of(var)?;
+                let narrow = if ty == SsaType::F32 {
+                    computes_in_float64
+                } else {
+                    Self::narrow_integer(&ty).is_some()
+                };
+                narrow.then_some((var, ty))
             })
             .collect();
-        reads.sort_unstable();
-        reads.dedup();
+        reads.sort_unstable_by_key(|(var, _)| *var);
+        reads.dedup_by_key(|(var, _)| *var);
         reads
+    }
+
+    /// The `float32` or `float64` each block finds at each position of the evaluation stack
+    /// on entry, keyed by block and position: what its predecessors leave there, joined
+    /// ([`join_merge_types`]), through blocks that pass the position on untouched.
+    ///
+    /// Before construction a block reads a value a predecessor left on the stack through a
+    /// placeholder of no type, which construction resolves to the value later; but an
+    /// operation over a `float32` and a `float64` must read the `float32`'s extension
+    /// before construction holds it to one width, so the placeholder's float is found here.
+    /// A position no path leaves a float at is not in the map.
+    fn stack_entry_floats(&self) -> BTreeMap<(usize, usize), SsaType> {
+        let block_count = self.function.blocks().len();
+        // The float each block leaves at a position it defines last.
+        let mut leaves: BTreeMap<(usize, usize), SsaType> = BTreeMap::new();
+        let mut defines: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for block_idx in 0..block_count {
+            let depth = self.exit_depths.get(&block_idx).copied().unwrap_or(0);
+            let Some(block) = self.function.block(block_idx) else {
+                continue;
+            };
+            for instr in block.instructions() {
+                for def in instr.op().defs() {
+                    let group = self.function.rename_group(def);
+                    let Some(position) =
+                        (0..depth).find(|position| group == self.stack_group(*position))
+                    else {
+                        continue;
+                    };
+                    defines.insert((block_idx, position));
+                    match self.function.variable(def).map(|v| v.var_type().clone()) {
+                        Some(ty @ (SsaType::F32 | SsaType::F64)) => {
+                            leaves.insert((block_idx, position), ty);
+                        }
+                        _ => {
+                            leaves.remove(&(block_idx, position));
+                        }
+                    }
+                }
+            }
+        }
+        // `float32` below `float64`: each entry rises at most twice, so this ends.
+        let mut entry: BTreeMap<(usize, usize), SsaType> = BTreeMap::new();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for block_idx in 0..block_count {
+                let node = NodeId::new(block_idx);
+                if node == self.cfg.entry()
+                    || self
+                        .cfg
+                        .block(node)
+                        .is_some_and(|block| block.handler_entry.is_some())
+                {
+                    continue;
+                }
+                let depth = self.compute_entry_depth(block_idx, &self.exit_depths);
+                for position in 0..depth {
+                    let mut joined: Option<SsaType> = None;
+                    for predecessor in self.cfg.predecessors(node) {
+                        let predecessor = predecessor.index();
+                        let held = if defines.contains(&(predecessor, position)) {
+                            leaves.get(&(predecessor, position))
+                        } else {
+                            entry.get(&(predecessor, position))
+                        };
+                        if let Some(ty) = held {
+                            joined = Some(match joined {
+                                Some(joined) => join_merge_types(&joined, ty),
+                                None => ty.clone(),
+                            });
+                        }
+                    }
+                    if let Some(joined) = joined {
+                        if entry.get(&(block_idx, position)) != Some(&joined) {
+                            entry.insert((block_idx, position), joined);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        entry
     }
 
     /// States the `int32` a narrow integer is on the evaluation stack wherever an operation
@@ -2158,6 +2303,15 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
     /// value the stack already holds. A value typed only once construction has merged it,
     /// through a phi, is extended after it ([`Self::make_stack_widening_explicit`]).
     fn widen_stack_reads(&mut self) {
+        let entry_floats = self.stack_entry_floats();
+        let defined: BTreeSet<SsaVarId> = self
+            .function
+            .blocks()
+            .iter()
+            .flat_map(|block| block.instructions())
+            .flat_map(|instr| instr.op().defs())
+            .collect();
+        let base = self.stack_group(0);
         for block_idx in 0..self.function.blocks().len() {
             let count = self
                 .function
@@ -2173,15 +2327,29 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                 else {
                     continue;
                 };
-                let reads = Self::narrow_stack_reads(&self.function, &op);
+                // A value a predecessor left on the stack, read through a placeholder no
+                // instruction defines, is the float found on entry, if one is.
+                let function = &self.function;
+                let type_of = |var: SsaVarId| {
+                    let ty = function.variable(var).map(|v| v.var_type().clone())?;
+                    if !ty.is_unknown() || defined.contains(&var) {
+                        return Some(ty);
+                    }
+                    let position = function.rename_group(var).checked_sub(base)?;
+                    entry_floats
+                        .get(&(block_idx, position as usize))
+                        .cloned()
+                        .or(Some(ty))
+                };
+                let reads = Self::narrow_stack_reads(&op, &type_of);
                 if reads.is_empty() {
                     continue;
                 }
                 let mut rewritten = op;
                 let mut widenings = Vec::with_capacity(reads.len());
-                for read in reads {
+                for (read, ty) in reads {
                     if let Some((instr, widened)) =
-                        Self::stack_widening(&mut self.function, read, block_idx, instr_idx)
+                        Self::stack_widening(&mut self.function, read, &ty, block_idx, instr_idx)
                     {
                         rewritten.replace_uses(read, widened);
                         widenings.push(instr);
@@ -2208,9 +2376,9 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
     /// holds, whatever reads it there. So the last value of each stack position a block
     /// leaves filled is extended, by its own signedness, at the end of the block, as a
     /// version of that position: the successor's read reaches the extension, and a join of
-    /// two such values merges two `int32`s. A `bool` is not: a truth value is 0 or 1 at any
-    /// width, the verifier holds it to none, and two joined stay one, which a computing read
-    /// extends where it is made ([`Self::make_stack_widening_explicit`]).
+    /// two such values merges two `int32`s. A `bool` is one of them: the stack holds it as
+    /// the `int32` 0 or 1, and an operation in the successor computing with it reads it at
+    /// that width, which construction already holds the operation to.
     fn widen_stack_exits(&mut self) {
         for block_idx in 0..self.function.blocks().len() {
             let depth = self.exit_depths.get(&block_idx).copied().unwrap_or(0);
@@ -2232,11 +2400,9 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                 }
             }
             for (position, value) in last {
-                // A truth value is 0 or 1 at any width, and a join of two stays one.
                 let Some(unsigned) = self
                     .function
                     .variable(value)
-                    .filter(|v| *v.var_type() != SsaType::Bool)
                     .and_then(|v| Self::narrow_integer(v.var_type()))
                     .map(|(_, unsigned)| unsigned)
                 else {
@@ -2287,7 +2453,9 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
     /// Returns an error if the insertion's repair fails.
     fn make_stack_widening_explicit(&mut self) -> Result<()> {
         // What each instruction reads narrow, and each phi operand to extend.
-        let mut reads: Vec<(usize, usize, Vec<SsaVarId>)> = Vec::new();
+        let mut reads: Vec<(usize, usize, Vec<StackRead>)> = Vec::new();
+        let function = &self.function;
+        let type_of = |var: SsaVarId| function.variable(var).map(|v| v.var_type().clone());
         let mut merged: Vec<(usize, usize, usize, SsaVarId)> = Vec::new();
         for (block_idx, block) in self.function.blocks().iter().enumerate() {
             for (phi_idx, phi) in block.phi_nodes().iter().enumerate() {
@@ -2295,19 +2463,27 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                     .function
                     .variable(phi.result())
                     .and_then(|v| CilTarget::bit_width(v.var_type()));
+                let float64 = self
+                    .function
+                    .variable(phi.result())
+                    .is_some_and(|v| *v.var_type() == SsaType::F64);
                 for (operand_idx, operand) in phi.operands().iter().enumerate() {
-                    let narrower = self
-                        .function
-                        .variable(operand.value())
-                        .and_then(|v| Self::narrow_integer(v.var_type()))
-                        .is_some_and(|(width, _)| result.is_some_and(|result| width < result));
+                    let narrower = self.function.variable(operand.value()).is_some_and(|v| {
+                        if *v.var_type() == SsaType::F32 {
+                            float64
+                        } else {
+                            Self::narrow_integer(v.var_type()).is_some_and(|(width, _)| {
+                                result.is_some_and(|result| width < result)
+                            })
+                        }
+                    });
                     if narrower {
                         merged.push((block_idx, phi_idx, operand_idx, operand.value()));
                     }
                 }
             }
             for (instr_idx, instr) in block.instructions().iter().enumerate() {
-                let narrow = Self::narrow_stack_reads(&self.function, instr.op());
+                let narrow = Self::narrow_stack_reads(instr.op(), &type_of);
                 if !narrow.is_empty() {
                     reads.push((block_idx, instr_idx, narrow));
                 }
@@ -2332,8 +2508,11 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                 .function
                 .block(predecessor)
                 .map_or(0, |block| block.instructions().len());
+            let Some(ty) = self.function.variable(value).map(|v| v.var_type().clone()) else {
+                continue;
+            };
             let Some((instr, widened)) =
-                Self::stack_widening(&mut self.function, value, predecessor, exit)
+                Self::stack_widening(&mut self.function, value, &ty, predecessor, exit)
             else {
                 continue;
             };
@@ -2360,9 +2539,9 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                 continue;
             };
             let mut widenings = Vec::with_capacity(narrow.len());
-            for read in narrow {
+            for (read, ty) in narrow {
                 if let Some((instr, widened)) =
-                    Self::stack_widening(&mut self.function, read, block_idx, instr_idx)
+                    Self::stack_widening(&mut self.function, read, &ty, block_idx, instr_idx)
                 {
                     op.replace_uses(read, widened);
                     widenings.push(instr);
@@ -2633,6 +2812,10 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
     }
 }
 
+/// A value an operation reads narrower than it computes, with the type it is read at
+/// ([`SsaConverter::narrow_stack_reads`]).
+type StackRead = (SsaVarId, SsaType);
+
 /// The type a merge of values of types `a` and `b` holds.
 ///
 /// Equal types are that type. Integers of one storage width join to the type
@@ -2646,6 +2829,13 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
 fn join_merge_types(a: &SsaType, b: &SsaType) -> SsaType {
     if a == b {
         return a.clone();
+    }
+    // Both floats are the stack's `F`; a join of the two merges `float64`s.
+    if matches!(
+        (a, b),
+        (SsaType::F32, SsaType::F64) | (SsaType::F64, SsaType::F32)
+    ) {
+        return SsaType::F64;
     }
     let unsigned = |ty: &SsaType| {
         matches!(
@@ -2720,8 +2910,6 @@ fn join_merge_types(a: &SsaType, b: &SsaType) -> SsaType {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::{
         analysis::{SsaVerifier, TypeRef, VerifierError, VerifyLevel},
@@ -3116,6 +3304,275 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A `bool` a block leaves on the stack under a branch is the `int32` 0 or 1 to the
+    /// operation that computes with it where the paths join: `(a ? 1 : 0) | (b ? 2 : 0)`
+    /// compiles to an `or` of the `bool` loaded before the branch and the arm's `int32`, and
+    /// the `or` reads the `bool`'s extension, which construction holds it to.
+    #[test]
+    fn a_truth_value_passed_on_the_stack_is_its_int32_where_it_is_computed_with() {
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .ldarg_1()
+            .unwrap()
+            .brtrue_s("two")
+            .unwrap()
+            .ldc_i4_0()
+            .unwrap()
+            .br_s("join")
+            .unwrap()
+            .label("two")
+            .unwrap()
+            .ldc_i4_2()
+            .unwrap()
+            .label("join")
+            .unwrap()
+            .or()
+            .unwrap()
+            .ret()
+            .unwrap();
+        let ssa = lifted(asm, vec![SsaType::Bool, SsaType::Bool], vec![]);
+        let Some(SsaOp::Or { left, right, .. }) = defining_op(&ssa, returned_value(&ssa)) else {
+            panic!("the body returns an or:\n{ssa}");
+        };
+        for operand in [*left, *right] {
+            assert_eq!(
+                ssa.variable(operand).map(|v| v.var_type().clone()),
+                Some(SsaType::I32),
+                "the or computes with int32s:\n{ssa}"
+            );
+        }
+        let findings = SsaVerifier::new(&ssa).verify(VerifyLevel::Full);
+        assert!(findings.is_empty(), "{findings:?}\n{ssa}");
+    }
+
+    /// The operation over its operands, and the types each holds, of the value the body
+    /// returns, lifted with `args` and `locals` and verified clean.
+    fn returned_operation(
+        asm: InstructionAssembler,
+        args: Vec<SsaType>,
+        locals: Vec<SsaType>,
+    ) -> (SsaFunction, SsaOp) {
+        let ssa = lifted(asm, args, locals);
+        let findings = SsaVerifier::new(&ssa).verify(VerifyLevel::Full);
+        assert!(findings.is_empty(), "{findings:?}\n{ssa}");
+        let op = defining_op(&ssa, returned_value(&ssa))
+            .cloned()
+            .expect("the returned value has a definition");
+        (ssa, op)
+    }
+
+    /// Whether `var` is the `float64` extension of a `float32`.
+    fn is_float_widening(ssa: &SsaFunction, var: SsaVarId) -> bool {
+        ssa.variable(var)
+            .is_some_and(|v| *v.var_type() == SsaType::F64)
+            && matches!(
+                defining_op(ssa, var),
+                Some(SsaOp::FloatConv {
+                    target: SsaType::F64,
+                    ..
+                })
+            )
+    }
+
+    /// A `float32` and a `float64` are the evaluation stack's one floating type `F`, and an
+    /// operation over the two computes in `float64`: it reads the `float32`'s extension,
+    /// whether the value is an argument, a constant, or one a predecessor left on the stack.
+    #[test]
+    fn a_float32_computed_with_a_float64_reads_its_extension() {
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .ldarg_1()
+            .unwrap()
+            .add()
+            .unwrap()
+            .ret()
+            .unwrap();
+        let (ssa, op) = returned_operation(asm, vec![SsaType::F32, SsaType::F64], vec![]);
+        let SsaOp::Add { left, right, .. } = op else {
+            panic!("the body returns a sum:\n{ssa}");
+        };
+        assert!(is_float_widening(&ssa, left), "{ssa}");
+        assert_eq!(
+            ssa.variable(right).map(|v| v.var_type().clone()),
+            Some(SsaType::F64)
+        );
+
+        // Passed on the stack across a branch to the block that adds.
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .ldarg_2()
+            .unwrap()
+            .brfalse_s("add")
+            .unwrap()
+            .nop()
+            .unwrap()
+            .label("add")
+            .unwrap()
+            .ldarg_1()
+            .unwrap()
+            .mul()
+            .unwrap()
+            .ret()
+            .unwrap();
+        let (ssa, op) =
+            returned_operation(asm, vec![SsaType::F32, SsaType::F64, SsaType::I32], vec![]);
+        let SsaOp::Mul { left, .. } = op else {
+            panic!("the body returns a product:\n{ssa}");
+        };
+        assert!(is_float_widening(&ssa, left), "{ssa}");
+
+        // A comparison branches on the two at one width.
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .ldc_r4(2.5)
+            .unwrap()
+            .bge_s("ge")
+            .unwrap()
+            .ldc_i4_0()
+            .unwrap()
+            .ret()
+            .unwrap()
+            .label("ge")
+            .unwrap()
+            .ldc_i4_1()
+            .unwrap()
+            .ret()
+            .unwrap();
+        let ssa = lifted(asm, vec![SsaType::F64], vec![]);
+        let findings = SsaVerifier::new(&ssa).verify(VerifyLevel::Full);
+        assert!(findings.is_empty(), "{findings:?}\n{ssa}");
+
+        // The control: two `float32`s compute as `float32`, extending nothing.
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .ldarg_1()
+            .unwrap()
+            .add()
+            .unwrap()
+            .ret()
+            .unwrap();
+        let (ssa, _) = returned_operation(asm, vec![SsaType::F32, SsaType::F32], vec![]);
+        let conversions = ssa
+            .blocks()
+            .iter()
+            .flat_map(|block| block.instructions())
+            .filter(|instr| matches!(instr.op(), SsaOp::FloatConv { .. }))
+            .count();
+        assert_eq!(conversions, 0, "{ssa}");
+    }
+
+    /// Two paths leaving a `float32` and a `float64` on the stack join as `float64`, and
+    /// the `float32` is merged as its extension.
+    #[test]
+    fn a_join_of_a_float32_and_a_float64_merges_float64s() {
+        let mut asm = InstructionAssembler::new();
+        asm.ldarg_0()
+            .unwrap()
+            .brtrue_s("double")
+            .unwrap()
+            .ldc_r4(1.5)
+            .unwrap()
+            .br_s("join")
+            .unwrap()
+            .label("double")
+            .unwrap()
+            .ldc_r8(2.5)
+            .unwrap()
+            .label("join")
+            .unwrap()
+            .ret()
+            .unwrap();
+        let ssa = lifted(asm, vec![SsaType::I32], vec![]);
+        let findings = SsaVerifier::new(&ssa).verify(VerifyLevel::Full);
+        assert!(findings.is_empty(), "{findings:?}\n{ssa}");
+        let phi = ssa
+            .blocks()
+            .iter()
+            .flat_map(|block| block.phi_nodes())
+            .find(|phi| phi.operands().len() == 2)
+            .expect("the paths join");
+        assert_eq!(
+            ssa.variable(phi.result()).map(|v| v.var_type().clone()),
+            Some(SsaType::F64),
+            "{ssa}"
+        );
+        for operand in phi.operands() {
+            assert_eq!(
+                ssa.variable(operand.value()).map(|v| v.var_type().clone()),
+                Some(SsaType::F64),
+                "every merged value is a float64:\n{ssa}"
+            );
+        }
+    }
+
+    /// A float stored into a local or argument of the other float width converts to it,
+    /// as the store does: a `float64` rounds to a `float32` slot, a `float32` extends into
+    /// a `float64` one.
+    #[test]
+    fn a_float_stored_into_a_slot_of_the_other_width_converts_to_it() {
+        let stored = |asm: InstructionAssembler, args: Vec<SsaType>, locals: Vec<SsaType>| {
+            let ssa = lifted(asm, args, locals);
+            let findings = SsaVerifier::new(&ssa).verify(VerifyLevel::Full);
+            assert!(findings.is_empty(), "{findings:?}\n{ssa}");
+            ssa.blocks()
+                .iter()
+                .flat_map(|block| block.instructions())
+                .find_map(|instr| match instr.op() {
+                    SsaOp::FloatConv { target, .. } => Some(target.clone()),
+                    _ => None,
+                })
+        };
+        let mut asm = InstructionAssembler::new();
+        asm.ldc_r8(0.1)
+            .unwrap()
+            .stloc_0()
+            .unwrap()
+            .ldloc_0()
+            .unwrap()
+            .ret()
+            .unwrap();
+        assert_eq!(stored(asm, vec![], vec![SsaType::F32]), Some(SsaType::F32));
+
+        let mut asm = InstructionAssembler::new();
+        asm.ldc_r8(0.1)
+            .unwrap()
+            .starg_s(0)
+            .unwrap()
+            .ldarg_0()
+            .unwrap()
+            .ret()
+            .unwrap();
+        assert_eq!(stored(asm, vec![SsaType::F32], vec![]), Some(SsaType::F32));
+
+        let mut asm = InstructionAssembler::new();
+        asm.ldc_r4(0.1)
+            .unwrap()
+            .stloc_0()
+            .unwrap()
+            .ldloc_0()
+            .unwrap()
+            .ret()
+            .unwrap();
+        assert_eq!(stored(asm, vec![], vec![SsaType::F64]), Some(SsaType::F64));
+
+        // The control: a `float64` stored into a `float64` local converts nothing.
+        let mut asm = InstructionAssembler::new();
+        asm.ldc_r8(0.1)
+            .unwrap()
+            .stloc_0()
+            .unwrap()
+            .ldloc_0()
+            .unwrap()
+            .ret()
+            .unwrap();
+        assert_eq!(stored(asm, vec![], vec![SsaType::F64]), None);
     }
 
     /// A block that returns, throws or leaves passes no stack on, so the narrow value it
@@ -4359,14 +4816,11 @@ mod tests {
         let mut switch_found = false;
         for block in ssa.blocks() {
             for instr in block.instructions() {
-                if let SsaOp::Switch {
-                    targets, default, ..
-                } = instr.op()
-                {
+                if let SsaOp::Switch { cases, default, .. } = instr.op() {
                     switch_found = true;
-                    assert_eq!(targets.len(), 3, "Switch should have 3 targets");
+                    assert_eq!(cases.len(), 3, "Switch should have 3 targets");
                     // All targets and default should be valid block indices
-                    for &target in targets {
+                    for target in cases.targets() {
                         assert!(
                             target < ssa.block_count(),
                             "Switch target {} out of range",
