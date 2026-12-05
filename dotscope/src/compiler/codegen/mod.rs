@@ -730,7 +730,15 @@ impl SsaCodeGenerator {
                          try={try_offset}..{try_end} handler={handler_offset}..{handler_end}"
                     )));
                 }
-                (None, _) => eh.class_token_or_filter,
+                // A clause states the token in 32 bits; a value past them
+                // names no metadata row.
+                (None, _) => u32::try_from(eh.class_token_or_filter).map_err(|_| {
+                    Error::CodegenFailed(format!(
+                        "exception clause states the type {:#x}, which no metadata token names: \
+                         try={try_offset}..{try_end} handler={handler_offset}..{handler_end}",
+                        eh.class_token_or_filter
+                    ))
+                })?,
             };
 
             // An emitted region that occupies no bytes cannot be stated: a
@@ -1626,13 +1634,11 @@ impl SsaCodeGenerator {
                             .entry(*false_target)
                             .or_insert_with(|| format!("block_{false_target}"));
                     }
-                    SsaOp::Switch {
-                        targets, default, ..
-                    } => {
-                        for target in targets {
+                    SsaOp::Switch { cases, default, .. } => {
+                        for target in cases.targets() {
                             self.method
                                 .block_labels
-                                .entry(*target)
+                                .entry(target)
                                 .or_insert_with(|| format!("block_{target}"));
                         }
                         self.method
@@ -2054,12 +2060,10 @@ impl SsaCodeGenerator {
                         ..
                     },
                 ) => vec![*false_target, *true_target],
-                Some(SsaOp::Switch {
-                    targets, default, ..
-                }) => {
-                    let mut all = Vec::with_capacity(targets.len().saturating_add(1));
+                Some(SsaOp::Switch { cases, default, .. }) => {
+                    let mut all = Vec::with_capacity(cases.len().saturating_add(1));
                     all.push(*default);
-                    all.extend(targets.iter().copied());
+                    all.extend(cases.targets());
                     all
                 }
                 _ => continue,
@@ -3264,9 +3268,12 @@ impl SsaCodeGenerator {
                 )?;
             }
 
-            SsaOp::Switch {
-                targets, default, ..
-            } => {
+            SsaOp::Switch { cases, default, .. } => {
+                // CIL's `switch` is an index table from zero; a table keyed
+                // otherwise has no single-instruction encoding.
+                let targets = cases.as_indexed().ok_or_else(|| {
+                    Error::CodegenFailed(format!("a switch keyed {cases} is not an index table"))
+                })?;
                 self.emit_switch_branch(encoder, current_block_idx, targets, *default, next_entry)?;
             }
 
@@ -3975,7 +3982,7 @@ impl SsaCodeGenerator {
         copies: &[(Place, SsaVarId)],
     ) -> Result<()> {
         /// Where a sequenced copy writes.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         enum Dest {
             Place(Place),
             Temp(usize),

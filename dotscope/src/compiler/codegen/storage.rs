@@ -29,6 +29,7 @@ use analyssa::{
     analysis::{
         folding::{FoldForest, FoldPolicy},
         webs::{Conflicts, Gathered, Gathering, Group},
+        AnalysisContext,
     },
     PointerSize,
 };
@@ -36,14 +37,14 @@ use rustc_hash::FxHashMap;
 
 use crate::{
     analysis::{
-        ConstValue, DefUseIndex, RuntimeValueKind, SsaFunction, SsaOp, SsaType, SsaVarId,
-        TypeClass, VariableOrigin,
+        CilTarget, ConstValue, DefUseIndex, RuntimeValueKind, SsaFunction, SsaOp, SsaType,
+        SsaVarId, TypeClass, VariableOrigin,
     },
     Error, Result,
 };
 
 /// A value's storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Place {
     /// An argument slot.
     Arg(u16),
@@ -355,11 +356,23 @@ impl Storage {
             } else {
                 address_taken.local(idx)
             };
-            groups.push(Group { values, in_memory });
+            // A `stloc` is a version of the local, not a store of a value
+            // into it: no write fills the local with a member, so none is
+            // the local taking one ([`Group::holds`]). No alias relation is
+            // asked here, so every write through an address may change a
+            // local whose address was taken ([`Group::apart`]).
+            groups.push(Group {
+                values,
+                in_memory,
+                holds: Vec::new(),
+                apart: Vec::new(),
+            });
         }
         groups.push(Group {
             values: others,
             in_memory: false,
+            holds: Vec::new(),
+            apart: Vec::new(),
         });
 
         let must_share: Vec<Vec<usize>> = webs
@@ -381,9 +394,14 @@ impl Storage {
         // A phi operand without a row is produced on the edge and has no place
         // to share: offered to the result's web, the copy that writes the
         // result would be dropped as one that reads and writes one variable.
-        .run(ssa, &defuse, |_, _, operand| {
-            !rowless.get(operand).copied().unwrap_or(false)
-        });
+        // The liveness the webs are gathered by reads no machine, and runs
+        // within dotscope's default target's budget.
+        .run(
+            ssa,
+            &defuse,
+            &AnalysisContext::new(CilTarget::x64().machine()),
+            |_, _, operand| !rowless.get(operand).copied().unwrap_or(false),
+        );
 
         // A version of an address-taken slot read after something may have
         // written the slot through its address is no longer what the slot

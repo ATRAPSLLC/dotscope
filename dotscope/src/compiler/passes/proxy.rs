@@ -809,7 +809,7 @@ impl SsaPass<CilTarget, CompilerContext> for ProxyDevirtualizationPass {
 
         let changed = !changes.is_empty();
         if changed {
-            host.events.merge(&changes);
+            host.events.merge(changes);
         }
         Ok(changed)
     }

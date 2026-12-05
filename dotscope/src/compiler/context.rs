@@ -5,6 +5,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem,
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
@@ -130,9 +131,13 @@ impl CompilerContext {
     }
 
     /// Returns this context with `budget` as the work budget its passes'
-    /// analyses run within.
+    /// analyses run within, and its event log keeping as many events as the
+    /// budget's
+    /// [`Budget::RetainedEvents`](analyssa::analysis::Budget::RetainedEvents).
     #[must_use]
     pub fn with_budget(mut self, budget: WorkBudget) -> Self {
+        let recorded = mem::replace(&mut self.events, EventLog::within(&budget));
+        self.events.merge(recorded);
         self.budget = budget;
         self
     }

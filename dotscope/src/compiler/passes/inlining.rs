@@ -815,7 +815,7 @@ impl SsaPass<CilTarget, CompilerContext> for InliningPass {
         // Merge changes back to the analysis context
         let changed = inline_ctx.has_changes();
         if changed {
-            host.events.merge(&inline_ctx.into_changes());
+            host.events.merge(inline_ctx.into_changes());
         }
         Ok(changed)
     }
@@ -827,8 +827,8 @@ mod tests {
 
     use crate::{
         analysis::{
-            CallGraph, Callee, ConstValue, MethodRef, ReturnInfo, SsaFunction, SsaFunctionBuilder,
-            SsaOp, SsaType, SsaVarId,
+            CallGraph, Callee, ConstValue, FieldRef, MethodRef, ReturnInfo, SsaFunction,
+            SsaFunctionBuilder, SsaOp, SsaType, SsaVarId,
         },
         compiler::{
             passes::inlining::{InliningContext, InliningPass},
@@ -1135,6 +1135,56 @@ mod tests {
                 .iter()
                 .any(|instr| matches!(instr.op(), SsaOp::Div { .. })),
             "the division that may throw must survive the inline"
+        );
+    }
+
+    #[test]
+    fn a_callee_taking_a_static_fields_address_is_not_replaced_by_its_constant_result() {
+        // Callee `() => { _ = &C.f; return 5; }`: always 5, but its `ldsflda` may
+        // run `C`'s type initializer, which may throw.
+        let callee_ssa = SsaFunctionBuilder::new(0, 0)
+            .build_with(|f| {
+                let address = f.var();
+                f.block(0, |blk| {
+                    blk.op_typed(
+                        SsaOp::LoadStaticFieldAddr {
+                            dest: address,
+                            field: FieldRef::new(Token::new(0x04000001)),
+                        },
+                        SsaType::ByRef(Box::new(SsaType::I32)),
+                    );
+                    let five = blk.const_i32(5);
+                    blk.ret_val(five);
+                });
+            })
+            .unwrap();
+        assert!(
+            matches!(callee_ssa.return_info(), ReturnInfo::Constant(_)),
+            "the shortcut this guards against must be the one on offer"
+        );
+
+        let mut caller_ssa = SsaFunctionBuilder::new(0, 0)
+            .build_with(|f| {
+                f.block(0, |blk| {
+                    let r = blk.call(
+                        Callee::Direct(MethodRef::new(Token::new(0x06000002))),
+                        &[],
+                        SsaType::I32,
+                    );
+                    blk.ret_val(r);
+                });
+            })
+            .unwrap();
+
+        assert!(inline_first_call(&callee_ssa, &mut caller_ssa, 0));
+        assert!(
+            caller_ssa
+                .block(0)
+                .unwrap()
+                .instructions()
+                .iter()
+                .any(|instr| matches!(instr.op(), SsaOp::LoadStaticFieldAddr { .. })),
+            "the address that may run the type initializer must survive the inline"
         );
     }
 
