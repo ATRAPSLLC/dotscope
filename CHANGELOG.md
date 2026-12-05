@@ -5,6 +5,61 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Built on analyssa 0.8.0.
+
+### Changed
+
+- **Built on analyssa 0.8.0** (**BREAKING**): `SsaOp::Switch` holds `SwitchCases` (code
+  generation refuses a switch that is not an index table from zero); an exception clause's
+  `class_token_or_filter` is a `u64`; `ControlFlowGraph::dominance_frontiers` returns
+  `DominanceFrontiers`, each node's frontier where it was a bit per node for every node;
+  `TokenTaintBuilder::analyze` and `find_token_dependencies` take an `AnalysisContext` in
+  place of a `WorkBudget`, whose interrupt also stops them; `compiler::codegen::Place` is
+  `Hash`.
+- Every operand is held to its type's own width, as analyssa removes
+  `Target::operand_width`: floats and `bool` are no longer exempt, and a `bool` a block
+  leaves on the evaluation stack is the `int32` it is there.
+- Dataflow solves (code generation's storage webs, the analysis verification) and constant
+  folding run in analyssa's `AnalysisContext`, within the host's budget and interrupt; the
+  verification reports a solve that reaches no fixpoint.
+- The event log, and so `DeobfuscationResult::events`, keeps at most the budget's
+  `RetainedEvents` (`CompilerContext::with_budget`) and still counts every event by kind and
+  method, so `DerivedStats` stays exact and `EventLog::exhaustion` reports what was dropped.
+  Events are moved into the log and the result instead of cloned.
+
+### Added
+
+- `TypeSignature::runtime_name`, `SignatureParameter::runtime_name` and
+  `SignatureMethod::runtime_types`: a type's full name as the runtime spells it.
+
+### Removed
+
+- `analysis::PatternDetector`, `DispatcherPattern`, `SourceBlock`, `OpaquePredicatePattern`
+  and `PredicateResolution`, with their `analysis::ssa` aliases, as analyssa removes the
+  pattern detector.
+
+### Fixed
+
+#### Analysis and code generation
+
+- `ldsflda` may throw, as a static field's read and write do: its first access may run the
+  type's initializer (ECMA-335 II.10.5.3.1). An unused one is kept, and a callee taking one
+  is no longer replaced by its constant result.
+- `float32` and `float64` lift as the evaluation stack's one `F`: an operation over both
+  reads the `float32`'s extension, also one a predecessor left on the stack; two paths
+  leaving one of each join as `float64` (such a method failed to lift); and a store into a
+  slot of the other width converts.
+- `SsaFunctionBuilder` records each value's definition where its code stands, not at the
+  entry; code generation refused every function it built.
+- Translation validation keeps a volatile or atomic access in its place among the
+  function's effects.
+
+### Dependencies
+
+- `analyssa` 0.7.1 → 0.8.0, with its `testing` feature for the unit tests.
+
 ## [0.10.0] - 2026-11-24
 
 A correctness release built on analyssa 0.7.1. Every assembly of the test corpus loads, lifts
