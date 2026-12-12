@@ -74,6 +74,7 @@ Built on analyssa 0.8.0.
 ### Dependencies
 
 - `analyssa` 0.7.1 → 0.8.0, with its `testing` feature for the unit tests.
+- `z3` 0.23 → 0.25, and every other dependency at its latest stable release.
 
 ## [0.10.0] - 2026-11-24
 
