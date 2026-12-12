@@ -524,7 +524,7 @@ pub mod analysis;
 ///
 /// Control flow recovery:
 /// - [`crate::compiler::ControlFlowSimplificationPass`] - Jump threading, branch simplification
-/// - [`crate::deobfuscation::CffReconstructionPass`] - Z3-backed dispatcher analysis and CFG reconstruction
+/// - [`crate::deobfuscation::CffReconstructionPass`] - Dispatcher detection, state-transition resolution, and CFG reconstruction
 /// - [`crate::compiler::LoopCanonicalizationPass`] - Ensures single preheaders and latches
 ///
 /// Dead code elimination:

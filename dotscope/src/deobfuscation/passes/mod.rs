@@ -9,7 +9,7 @@
 //! | Pass | Phase | Description |
 //! |------|-------|-------------|
 //! | [`OpaqueFieldPredicatePass`] | Structure | Removes opaque predicates based on static field chains resolved via emulation, before CFF unflattening |
-//! | [`CffReconstructionPass`] | Structure | Recovers original control flow from flattened state-machine dispatchers using Z3-backed symbolic analysis and tree-based tracing |
+//! | [`CffReconstructionPass`] | Structure | Recovers original control flow from flattened state-machine dispatchers via structural detection, path-bounded constant folding, and CFG rewiring |
 //! | [`ReflectionDevirtualizationPass`] | Simplify | Resolves reflection-based call indirection (ResolveMethod, GetMethod, Invoke, CreateInstance, GetValue/SetValue) to direct calls |
 //! | [`DecryptionPass`] | Value | Decrypts obfuscated strings and constants by emulating registered decryptor methods, with caching and state machine support |
 //! | [`NeutralizationPass`] | Cleanup | Removes protection code (anti-tamper, anti-debug calls) from method bodies via taint analysis, preserving legitimate initialization |
@@ -64,6 +64,6 @@ pub use self::{
     staticfields::{I32Extractor, StaticFieldResolutionPass, StringExtractor},
     unflattening::{
         unflatten, CffDetector, CffPattern, CffReconstructionPass, Dispatcher, EntryCondition,
-        EntryPoint, UnflattenConfig,
+        EntryPoint, ResolutionStats, UnflattenConfig, UnflatteningPass, UnresolvedReasons,
     },
 };

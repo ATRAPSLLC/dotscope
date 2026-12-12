@@ -1,13 +1,13 @@
 //! Generic control flow flattening detection.
 //!
-//! Detects switch-based control flow flattening (CFF) dispatchers — the most
+//! Detects switch-based control flow flattening (CFF) dispatchers, the most
 //! common form of control flow obfuscation. In CFF, the original control flow
 //! graph is replaced with a loop containing a switch dispatcher that uses a
 //! state variable to select the next block to execute.
 //!
 //! # Detection
 //!
-//! Detection is fully SSA-based via [`CffDetector`] — the same structural
+//! Detection is fully SSA-based via [`CffDetector`], the same structural
 //! analysis engine used by [`CffReconstructionPass`]. This gives precise,
 //! junk-immune detection with confidence scoring, dominance analysis, and
 //! state variable identification. Detected dispatchers are stored in
@@ -30,7 +30,7 @@ use crate::{
     compiler::{CompilerContext, PassPhase, SsaPass},
     deobfuscation::{
         context::AnalysisContext,
-        passes::{CffDetector, CffReconstructionPass, Dispatcher, UnflattenConfig},
+        passes::{CffDetector, CffReconstructionPass, Dispatcher},
         techniques::{Detection, Evidence, Technique, TechniqueCategory},
     },
     metadata::token::Token,
@@ -70,19 +70,15 @@ impl Technique for GenericFlattening {
     }
 
     fn detect(&self, _assembly: &CilObject) -> Detection {
-        // IL-level detection is not used — all detection happens in detect_ssa()
+        // IL-level detection is not used: all detection happens in detect_ssa()
         // using CffDetector's structural analysis (dominance, SCCs, back-edges,
         // state variable identification, confidence scoring).
         Detection::new_empty()
     }
 
     fn detect_ssa(&self, ctx: &AnalysisContext, assembly: &CilObject) -> Detection {
-        // The engine's configuration, on the machine the assembly computes on.
-        let config = UnflattenConfig {
-            machine: CilTarget::of(assembly).machine(),
-            ..ctx.config.unflattening.clone()
-        };
-        let min_confidence = config.min_confidence;
+        let machine = CilTarget::of(assembly).machine();
+        let config = &ctx.config.unflattening;
         let mut dispatchers_by_method: HashMap<Token, Vec<Dispatcher>> = HashMap::new();
         let mut total_dispatchers = 0usize;
 
@@ -90,30 +86,10 @@ impl Technique for GenericFlattening {
             let method_token = *entry.key();
             let ssa = entry.value();
 
-            // Use the same CffDetector that CffReconstructionPass uses.
-            // This gives us full structural analysis with confidence scoring,
-            // dominance verification, state variable identification, etc.
-            let mut detector = CffDetector::with_config(ssa, &config);
-            let all_dispatchers = detector.detect_all_dispatchers();
-
-            // Two-tier confidence filtering: high-confidence dispatchers must
-            // meet the normal threshold. When a method HAS high-confidence CFF,
-            // also include lower-confidence dispatchers (handler CFF in exception
-            // handlers scores lower because it dominates fewer blocks). This
-            // avoids leaving handler CFF switches unresolved while the main-body
-            // CFF is reconstructed.
-            let has_high_confidence = all_dispatchers
-                .iter()
-                .any(|d| d.confidence >= min_confidence);
-            let effective_threshold = if has_high_confidence {
-                min_confidence * 0.75
-            } else {
-                min_confidence
-            };
-            let method_dispatchers: Vec<Dispatcher> = all_dispatchers
-                .into_iter()
-                .filter(|d| d.confidence >= effective_threshold)
-                .collect();
+            // Uses the same CffDetector and two-tier confidence filtering that
+            // UnflatteningPass applies when detecting on demand.
+            let mut detector = CffDetector::with_config(ssa, machine, config);
+            let method_dispatchers = detector.detect_dispatchers();
 
             if !method_dispatchers.is_empty() {
                 total_dispatchers = total_dispatchers.saturating_add(method_dispatchers.len());
@@ -172,7 +148,7 @@ mod tests {
         let detection = technique.detect(&asm);
         assert!(
             !detection.is_detected(),
-            "IL-level detect() should be a no-op — detection happens in detect_ssa()"
+            "IL-level detect() should be a no-op; detection happens in detect_ssa()"
         );
     }
 
