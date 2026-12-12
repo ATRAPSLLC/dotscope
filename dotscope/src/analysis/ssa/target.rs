@@ -16,7 +16,7 @@ use std::fmt;
 
 #[cfg(feature = "compiler")]
 use analyssa::scheduling::DeobfuscationCapability;
-pub use analyssa::target::Target;
+pub use analyssa::target::{Target, TargetManaged, TargetSymbols, TargetTypes, TargetVectors};
 use analyssa::{
     analysis::Machine,
     ir::{value::ConstValue, FloatFormat, FloatRounding, FloatRules, HandlerKind},
@@ -157,7 +157,7 @@ impl fmt::Display for NoSymbol {
     }
 }
 
-impl Target for CilTarget {
+impl TargetTypes for CilTarget {
     type TypeRef = TypeRef;
     type MethodRef = MethodRef;
     type FieldRef = FieldRef;
@@ -174,7 +174,72 @@ impl Target for CilTarget {
     type Capability = CilCapability;
     #[cfg(not(feature = "compiler"))]
     type Capability = ();
+}
 
+impl TargetVectors for CilTarget {}
+
+impl TargetSymbols for CilTarget {}
+
+impl TargetManaged for CilTarget {
+    fn field_member_index(field: &Self::FieldRef) -> Option<u32> {
+        // Field-sensitive points-to keys its abstract cells on
+        // `(object, member_index)`, so all this needs to be is a *stable and
+        // distinct* identity per field — the CIL metadata token already is one,
+        // and it is the same identity `MemoryLocation::InstanceField` compares
+        // on. A declaration-order index within the parent type would need the
+        // assembly, which this associated function has no access to.
+        //
+        // A null token means the field never resolved; returning `None` there
+        // takes the sound field-insensitive whole-object fallback rather than
+        // collapsing every unresolved field onto one cell.
+        let token = field.token().value();
+        (token != 0).then_some(token)
+    }
+
+    fn comparison_result_type() -> Option<Self::Type> {
+        Some(SsaType::Bool)
+    }
+
+    /// None: a CIL arithmetic result has its operands' type (ECMA-335
+    /// III.1.5) - a `float32` sum, a `long` product - which the operation
+    /// alone does not say. Answered `int32`, every float and 64-bit result a
+    /// rebuild or a rewrite retyped became an integer; the converter types
+    /// arithmetic from its operands, and a rewritten operation keeps the type
+    /// it had.
+    fn arithmetic_result_type() -> Option<Self::Type> {
+        None
+    }
+
+    fn native_int_result_type() -> Option<Self::Type> {
+        Some(SsaType::NativeInt)
+    }
+
+    fn ckfinite_result_type() -> Option<Self::Type> {
+        Some(SsaType::F64)
+    }
+
+    fn function_ptr_result_type() -> Option<Self::Type> {
+        Some(SsaType::NativeInt)
+    }
+
+    fn object_result_type() -> Option<Self::Type> {
+        Some(SsaType::Object)
+    }
+
+    fn value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ValueType(*r))
+    }
+
+    fn byref_value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ByRef(Box::new(SsaType::ValueType(*r))))
+    }
+
+    fn byref_class_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ByRef(Box::new(SsaType::Class(*r))))
+    }
+}
+
+impl Target for CilTarget {
     /// This target's tag for a shared capability milestone.
     ///
     /// Every milestone in the shared vocabulary has a CIL spelling, so the
@@ -289,21 +354,6 @@ impl Target for CilTarget {
         }
     }
 
-    fn field_member_index(field: &Self::FieldRef) -> Option<u32> {
-        // Field-sensitive points-to keys its abstract cells on
-        // `(object, member_index)`, so all this needs to be is a *stable and
-        // distinct* identity per field — the CIL metadata token already is one,
-        // and it is the same identity `MemoryLocation::InstanceField` compares
-        // on. A declaration-order index within the parent type would need the
-        // assembly, which this associated function has no access to.
-        //
-        // A null token means the field never resolved; returning `None` there
-        // takes the sound field-insensitive whole-object fallback rather than
-        // collapsing every unresolved field onto one cell.
-        let token = field.token().value();
-        (token != 0).then_some(token)
-    }
-
     fn static_access_runs_initializer(_field: &Self::FieldRef) -> bool {
         // ECMA-335 §II.10.5.3.1: a type's initializer runs on its first static
         // access - at the access itself, or at any earlier time under
@@ -344,48 +394,6 @@ impl Target for CilTarget {
                 SsaType::Object
             }
         })
-    }
-
-    fn comparison_result_type() -> Option<Self::Type> {
-        Some(SsaType::Bool)
-    }
-
-    /// None: a CIL arithmetic result has its operands' type (ECMA-335
-    /// III.1.5) - a `float32` sum, a `long` product - which the operation
-    /// alone does not say. Answered `int32`, every float and 64-bit result a
-    /// rebuild or a rewrite retyped became an integer; the converter types
-    /// arithmetic from its operands, and a rewritten operation keeps the type
-    /// it had.
-    fn arithmetic_result_type() -> Option<Self::Type> {
-        None
-    }
-
-    fn native_int_result_type() -> Option<Self::Type> {
-        Some(SsaType::NativeInt)
-    }
-
-    fn ckfinite_result_type() -> Option<Self::Type> {
-        Some(SsaType::F64)
-    }
-
-    fn function_ptr_result_type() -> Option<Self::Type> {
-        Some(SsaType::NativeInt)
-    }
-
-    fn object_result_type() -> Option<Self::Type> {
-        Some(SsaType::Object)
-    }
-
-    fn value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ValueType(*r))
-    }
-
-    fn byref_value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ByRef(Box::new(SsaType::ValueType(*r))))
-    }
-
-    fn byref_class_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ByRef(Box::new(SsaType::Class(*r))))
     }
 
     /// The CLI rounds every float result to nearest (ECMA-335 I.12.1.3); a

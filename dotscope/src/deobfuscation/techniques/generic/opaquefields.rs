@@ -305,7 +305,7 @@ fn identify_sentinel_method(ssa: &SsaFunction) -> Option<Token> {
     let real_instructions = block
         .instructions()
         .iter()
-        .filter(|i| !matches!(i.op(), SsaOp::Nop | SsaOp::Phi { .. }))
+        .filter(|i| !matches!(i.op(), SsaOp::Nop))
         .count();
     if real_instructions > 6 {
         return None;

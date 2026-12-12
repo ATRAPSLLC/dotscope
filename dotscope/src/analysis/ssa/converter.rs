@@ -521,10 +521,8 @@ impl<'a, 'cfg> SsaConverter<'a, 'cfg> {
                 .map(|v| v.var_type().clone())
                 .unwrap_or(SsaType::Unknown),
 
-            // Phi: types resolved during resolve_phi_types() after rename.
             // The operations the CIL lift makes that produce no value.
-            SsaOp::Phi { .. }
-            | SsaOp::StoreField { .. }
+            SsaOp::StoreField { .. }
             | SsaOp::StoreStaticField { .. }
             | SsaOp::StoreElement { .. }
             | SsaOp::StoreIndirect { .. }

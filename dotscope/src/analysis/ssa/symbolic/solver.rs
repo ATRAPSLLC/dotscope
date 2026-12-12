@@ -690,8 +690,8 @@ mod tests {
 
     use crate::{
         analysis::{
-            ssa::symbolic::Z3Solver, CilTarget, ConstValue, SsaEvaluator, SsaFunctionBuilder,
-            SsaType,
+            ssa::symbolic::Z3Solver, CilTarget, ConstValue, SsaFunctionBuilder, SsaType,
+            SymbolicEvaluator,
         },
         metadata::typesystem::PointerSize,
     };
@@ -808,10 +808,10 @@ mod tests {
             })
             .unwrap();
         let squared = defined.unwrap();
-        let mut eval = SsaEvaluator::new(&ssa, CilTarget::x86().machine());
+        let mut eval = SymbolicEvaluator::with_machine(&ssa, CilTarget::x86().machine());
         eval.set_symbolic(ssa.argument_variables().next().unwrap().id(), "x");
         eval.evaluate_block(0);
-        let read = eval.get(squared).cloned().unwrap();
+        let read = eval.get_expression(squared).cloned().unwrap();
         let mut found = None;
         read.for_each_instance(|instance| {
             found.get_or_insert(instance);

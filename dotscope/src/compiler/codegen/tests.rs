@@ -3445,6 +3445,7 @@ fn a_method_that_fails_after_interning_leaves_the_assembly_unchanged() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4656,6 +4657,7 @@ fn a_value_computed_in_a_try_reaches_the_code_after_its_finally() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4747,6 +4749,7 @@ fn a_value_handed_to_a_finally_and_read_after_it_keeps_its_value() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4907,6 +4910,7 @@ fn a_local_reset_each_iteration_keeps_its_value_through_a_finally() {
         handler_range: BlockRange::new(5, 6),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4948,6 +4952,7 @@ fn region_layout_function(terminators: Vec<SsaOp>, clauses: &[ClauseBlocks]) -> 
                     handler_range: BlockRange::new(handler_start, handler_end),
                     filter_range: None,
                     selector: None,
+                    guards_itself: false,
                 },
             )
             .collect(),
@@ -5025,6 +5030,7 @@ fn a_filters_endfilter_is_laid_out_last() {
         handler_range: BlockRange::new(6, 7),
         filter_range: BlockRange::new(2, 6),
         selector: None,
+        guards_itself: false,
     }]);
     let included: BTreeSet<usize> = (0..8).collect();
     let layout = SsaCodeGenerator::compute_block_layout(&ssa, &included);

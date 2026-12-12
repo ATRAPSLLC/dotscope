@@ -1817,6 +1817,7 @@ impl Method {
                         // overlap analyssa reports as a malformed clause.
                         filter_range: range(filter_start_block, handler_start_block),
                         selector: None,
+                        guards_itself: false,
                     });
                 }
 

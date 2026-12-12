@@ -642,7 +642,6 @@ fn emission_optional(op: &SsaOp) -> bool {
         || matches!(
             op,
             SsaOp::Nop
-                | SsaOp::Phi { .. }
                 | SsaOp::Fence { .. }
                 | SsaOp::RuntimeValue { .. }
                 | SsaOp::Unreachable

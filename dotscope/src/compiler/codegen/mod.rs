@@ -2493,11 +2493,8 @@ impl SsaCodeGenerator {
                 )));
             }
 
-            SsaOp::Phi { .. }
-            | SsaOp::Fence { .. }
-            | SsaOp::InterruptReturn
-            | SsaOp::Unreachable => {
-                // Phi nodes are eliminated during code generation - no instruction emitted
+            SsaOp::Fence { .. } | SsaOp::InterruptReturn | SsaOp::Unreachable => {
+                // No CIL instruction emitted
             }
 
             // Anything else has no CIL spelling. Emitting nothing for it would
@@ -4241,7 +4238,7 @@ impl SsaCodeGenerator {
                 block: block_idx,
                 instr: instr_idx,
             };
-            if matches!(op, SsaOp::Nop | SsaOp::Phi { .. }) {
+            if matches!(op, SsaOp::Nop) {
                 continue;
             }
             if let SsaOp::Copy { dest, src } = op {

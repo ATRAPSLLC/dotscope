@@ -172,7 +172,7 @@ mod tests {
             x86_decode_all, x86_detect_prologue, X86Function, X86Instruction, X86Operand,
             X86PrologueKind, X86Register, X86ToSsaTranslator,
         },
-        CilTarget, ConstValue, SsaEvaluator, SsaOp,
+        CilTarget, ConcreteStepper, ConstValue, SsaOp,
     };
 
     /// Test the full pipeline: decode -> build CFG
@@ -331,7 +331,7 @@ mod tests {
             .expect("no argument variable");
         let arg_id = arg_var.id();
 
-        let mut eval = SsaEvaluator::new(&ssa, CilTarget::x86().machine());
+        let mut eval = ConcreteStepper::new(&ssa, CilTarget::x86().machine());
         eval.set_concrete(arg_id, ConstValue::I32(input));
         let trace = eval.execute(0, None, 50);
         assert!(trace.is_complete(), "evaluation did not complete");

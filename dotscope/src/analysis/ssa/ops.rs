@@ -274,15 +274,6 @@ mod tests {
             value: ConstValue::I32(42),
         };
         assert!(op.uses().is_empty());
-
-        let phi_dest = SsaVarId::from_index(4);
-        let phi_op1 = SsaVarId::from_index(5);
-        let phi_op2 = SsaVarId::from_index(6);
-        let op = SsaOp::Phi {
-            dest: phi_dest,
-            operands: vec![(0, phi_op1), (1, phi_op2)],
-        };
-        assert_eq!(op.uses()[..], [phi_op1, phi_op2]);
     }
 
     #[test]
@@ -560,12 +551,6 @@ mod tests {
             false_target: 2,
         };
         assert_eq!(format!("{op}"), "branch v0, B1, B2");
-
-        let op = SsaOp::Phi {
-            dest: SsaVarId::from_index(3),
-            operands: vec![(0, SsaVarId::from_index(1)), (1, SsaVarId::from_index(2))],
-        };
-        assert_eq!(format!("{op}"), "v3 = phi(B0: v1, B1: v2)");
     }
 
     #[test]

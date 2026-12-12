@@ -193,7 +193,6 @@ impl ProxyDevirtualizationPass {
                 // These are allowed in proxy methods
                 SsaOp::Return { .. }
                 | SsaOp::Nop
-                | SsaOp::Phi { .. }
                 | SsaOp::LoadArg { .. }
                 | SsaOp::LoadLocal { .. }
                 | SsaOp::Copy { .. }

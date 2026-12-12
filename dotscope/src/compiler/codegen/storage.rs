@@ -25,13 +25,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use analyssa::{
-    analysis::{
-        folding::{FoldForest, FoldPolicy},
-        webs::{Conflicts, Gathered, Gathering, Group},
-        AnalysisContext,
-    },
-    PointerSize,
+use analyssa::analysis::{
+    folding::{FoldForest, FoldPolicy},
+    webs::{Conflicts, Gathered, Gathering, Group},
+    AnalysisContext,
 };
 use rustc_hash::FxHashMap;
 
@@ -142,10 +139,10 @@ impl FoldPolicy<crate::analysis::CilTarget> for CilFolds<'_> {
         self.pinned.contains(&value)
     }
 
-    fn may_fold(&self, op: &SsaOp) -> bool {
+    fn may_fold(&self, _op: &SsaOp) -> bool {
         // A decrypted array is a new array each time it is emitted; folded it
         // is still emitted once, so it may fold, but it is never rematerialised.
-        !matches!(op, SsaOp::Phi { .. })
+        true
     }
 
     fn moves_effects(&self) -> bool {
@@ -233,11 +230,14 @@ impl Storage {
             }
         }
 
+        // What folds is decided on dotscope's default target, as the webs'
+        // liveness below is: a method's code runs on whichever the loader
+        // picks.
         let forest = FoldForest::compute(
             ssa,
             &defuse,
             &CilFolds { pinned: &pinned },
-            PointerSize::Bit64,
+            CilTarget::x64().machine(),
             None,
         );
 

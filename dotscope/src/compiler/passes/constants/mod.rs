@@ -47,9 +47,9 @@ use analyssa::{
 
 use crate::{
     analysis::{
-        simplify_op, CallResolver, Callee, CilTarget, ConstValue, ConstValueCilExt,
-        ConstantPropagation, LoopAnalyzer, MethodPurity, MethodRef, SccpResult, SimplifyResult,
-        SsaCfg, SsaEvaluator, SsaFunction, SsaOp, SsaType, SsaVarId,
+        simplify_op, CallResolver, Callee, CilTarget, ConcreteStepper, ConstValue,
+        ConstValueCilExt, ConstantPropagation, LoopAnalyzer, MethodPurity, MethodRef, SccpResult,
+        SimplifyResult, SsaCfg, SsaFunction, SsaOp, SsaType, SsaVarId,
     },
     compiler::{
         pass::{ModificationScope, SsaPass},
@@ -1109,7 +1109,7 @@ impl ConstantPropagationPass {
             return None;
         }
 
-        let mut eval = SsaEvaluator::new(callee_ssa, machine);
+        let mut eval = ConcreteStepper::new(callee_ssa, machine);
         for (var, value) in callee_ssa.argument_variables().zip(args) {
             eval.set_concrete(var.id(), value.clone());
         }
@@ -1739,7 +1739,7 @@ impl ConstantPropagationPass {
                             if let (Some(left_val), Some(right_val)) =
                                 (constants.get(left), constants.get(right))
                             {
-                                if let Some(is_true) = SsaEvaluator::evaluate_comparison(
+                                if let Some(is_true) = ConcreteStepper::evaluate_comparison(
                                     left_val,
                                     right_val,
                                     *cmp,
