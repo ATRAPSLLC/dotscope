@@ -11,6 +11,19 @@ Built on analyssa 0.8.0.
 
 ### Changed
 
+- Control-flow unflattening (`CffDetector`, `Dispatcher`, `UnflattenConfig`, `DetectionWeights`,
+  and the structural detection, state-resolution, and rewiring engine) now delegates to
+  `analyssa::passes::unflattening`, keeping `CffReconstructionPass` and `GenericFlattening` as
+  thin CIL adapters (**BREAKING**: `Dispatcher::cases` now holds `SwitchCases`,
+  `UnflattenConfig` no longer carries `machine`, `CffDetector::with_config` takes the machine
+  instead, and `CffDetector::detect_dispatchers` applies the two-tier confidence filter
+  `GenericFlattening` applied itself).
+- **Evaluation and targets follow analyssa 0.8.0** (**BREAKING**): `SsaEvaluator` and
+  `EvaluatorMark` are gone; a concrete run is a `ConcreteStepper` (its `ExecutionTrace` is no
+  longer generic) and a symbolic one a `SymbolicEvaluator`. `SsaOp` has no `Phi`: a phi is
+  only its block's `PhiNode`. `Target`'s associated types and result-type hooks moved to
+  analyssa's `TargetTypes` and `TargetManaged`, which it extends. An `SsaExceptionHandler`
+  states `guards_itself`.
 - **Built on analyssa 0.8.0** (**BREAKING**): `SsaOp::Switch` holds `SwitchCases` (code
   generation refuses a switch that is not an index table from zero); an exception clause's
   `class_token_or_filter` is a `u64`; `ControlFlowGraph::dominance_frontiers` returns
@@ -33,6 +46,8 @@ Built on analyssa 0.8.0.
 
 - `TypeSignature::runtime_name`, `SignatureParameter::runtime_name` and
   `SignatureMethod::runtime_types`: a type's full name as the runtime spells it.
+- `deobfuscation::UnflatteningPass`, `ResolutionStats` and `UnresolvedReasons`: analyssa's
+  unflattening pass and its resolution report, re-exported.
 
 ### Removed
 
