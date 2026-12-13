@@ -40,15 +40,16 @@ use analyssa::{
     events::{Event, EventListener},
     ir::function::SsaEditOptions,
     passes::utils::resolve_chains,
+    scheduling::SsaPassHost,
     target::Target,
     BitSet, PointerSize,
 };
 
 use crate::{
     analysis::{
-        simplify_op, CallResolver, Callee, CilTarget, ConstValue, ConstValueCilExt,
-        ConstantPropagation, LoopAnalyzer, MethodPurity, MethodRef, SccpResult, SimplifyResult,
-        SsaCfg, SsaEvaluator, SsaFunction, SsaOp, SsaType, SsaVarId,
+        simplify_op, CallResolver, Callee, CilTarget, ConcreteStepper, ConstValue,
+        ConstValueCilExt, ConstantPropagation, LoopAnalyzer, MethodPurity, MethodRef, SccpResult,
+        SimplifyResult, SsaCfg, SsaFunction, SsaOp, SsaType, SsaVarId,
     },
     compiler::{
         pass::{ModificationScope, SsaPass},
@@ -164,7 +165,7 @@ impl ConstantPropagationPass {
         method_token: Token,
         changes: &mut EventLog,
         machine: Machine,
-        rounds: &mut Rounds,
+        rounds: &mut Rounds<'_>,
         assembly: &CilObject,
         resolver: &CallResolver,
     ) -> analyssa::Result<BTreeMap<SsaVarId, ConstValue>> {
@@ -1108,7 +1109,7 @@ impl ConstantPropagationPass {
             return None;
         }
 
-        let mut eval = SsaEvaluator::new(callee_ssa, machine);
+        let mut eval = ConcreteStepper::new(callee_ssa, machine);
         for (var, value) in callee_ssa.argument_variables().zip(args) {
             eval.set_concrete(var.id(), value.clone());
         }
@@ -1701,7 +1702,7 @@ impl ConstantPropagationPass {
                         }
                         SsaOp::Switch {
                             value,
-                            targets,
+                            cases,
                             default,
                         } => {
                             if loop_headers.contains(&block_idx) {
@@ -1715,9 +1716,8 @@ impl ConstantPropagationPass {
                                 None
                             } else if let Some(c) = constants.get(value) {
                                 if let Some(idx) = c.as_i32() {
-                                    let target = usize::try_from(idx)
-                                        .ok()
-                                        .and_then(|i| targets.get(i).copied())
+                                    let target = cases
+                                        .select(u128::from(idx.cast_unsigned()), 32)
                                         .unwrap_or(*default);
                                     Some((SsaOp::Jump { target }, target))
                                 } else {
@@ -1739,7 +1739,7 @@ impl ConstantPropagationPass {
                             if let (Some(left_val), Some(right_val)) =
                                 (constants.get(left), constants.get(right))
                             {
-                                if let Some(is_true) = SsaEvaluator::evaluate_comparison(
+                                if let Some(is_true) = ConcreteStepper::evaluate_comparison(
                                     left_val,
                                     right_val,
                                     *cmp,
@@ -1816,7 +1816,9 @@ impl SsaPass<CilTarget, CompilerContext> for ConstantPropagationPass {
         let machine = host.machine();
 
         // Run constant propagation and transformation
-        let mut rounds = Rounds::new(Budget::FoldRounds, host.budget().limit(Budget::FoldRounds));
+        // Out of the host's context: within its budget, asking its interrupt.
+        let context = SsaPassHost::context(host);
+        let mut rounds = context.rounds(Budget::FoldRounds);
         let constants = Self::run_constant_propagation(
             ssa,
             method_token,
@@ -1848,7 +1850,7 @@ impl SsaPass<CilTarget, CompilerContext> for ConstantPropagationPass {
 
         let changed = !changes.is_empty();
         if changed {
-            host.events.merge(&changes);
+            host.events.merge(changes);
         }
         Ok(changed)
     }

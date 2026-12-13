@@ -25,25 +25,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use analyssa::{
-    analysis::{
-        folding::{FoldForest, FoldPolicy},
-        webs::{Conflicts, Gathered, Gathering, Group},
-    },
-    PointerSize,
+use analyssa::analysis::{
+    folding::{FoldForest, FoldPolicy},
+    webs::{Conflicts, Gathered, Gathering, Group},
+    AnalysisContext,
 };
 use rustc_hash::FxHashMap;
 
 use crate::{
     analysis::{
-        ConstValue, DefUseIndex, RuntimeValueKind, SsaFunction, SsaOp, SsaType, SsaVarId,
-        TypeClass, VariableOrigin,
+        CilTarget, ConstValue, DefUseIndex, RuntimeValueKind, SsaFunction, SsaOp, SsaType,
+        SsaVarId, TypeClass, VariableOrigin,
     },
     Error, Result,
 };
 
 /// A value's storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Place {
     /// An argument slot.
     Arg(u16),
@@ -141,10 +139,10 @@ impl FoldPolicy<crate::analysis::CilTarget> for CilFolds<'_> {
         self.pinned.contains(&value)
     }
 
-    fn may_fold(&self, op: &SsaOp) -> bool {
+    fn may_fold(&self, _op: &SsaOp) -> bool {
         // A decrypted array is a new array each time it is emitted; folded it
         // is still emitted once, so it may fold, but it is never rematerialised.
-        !matches!(op, SsaOp::Phi { .. })
+        true
     }
 
     fn moves_effects(&self) -> bool {
@@ -232,11 +230,14 @@ impl Storage {
             }
         }
 
+        // What folds is decided on dotscope's default target, as the webs'
+        // liveness below is: a method's code runs on whichever the loader
+        // picks.
         let forest = FoldForest::compute(
             ssa,
             &defuse,
             &CilFolds { pinned: &pinned },
-            PointerSize::Bit64,
+            CilTarget::x64().machine(),
             None,
         );
 
@@ -355,11 +356,23 @@ impl Storage {
             } else {
                 address_taken.local(idx)
             };
-            groups.push(Group { values, in_memory });
+            // A `stloc` is a version of the local, not a store of a value
+            // into it: no write fills the local with a member, so none is
+            // the local taking one ([`Group::holds`]). No alias relation is
+            // asked here, so every write through an address may change a
+            // local whose address was taken ([`Group::apart`]).
+            groups.push(Group {
+                values,
+                in_memory,
+                holds: Vec::new(),
+                apart: Vec::new(),
+            });
         }
         groups.push(Group {
             values: others,
             in_memory: false,
+            holds: Vec::new(),
+            apart: Vec::new(),
         });
 
         let must_share: Vec<Vec<usize>> = webs
@@ -381,9 +394,14 @@ impl Storage {
         // A phi operand without a row is produced on the edge and has no place
         // to share: offered to the result's web, the copy that writes the
         // result would be dropped as one that reads and writes one variable.
-        .run(ssa, &defuse, |_, _, operand| {
-            !rowless.get(operand).copied().unwrap_or(false)
-        });
+        // The liveness the webs are gathered by reads no machine, and runs
+        // within dotscope's default target's budget.
+        .run(
+            ssa,
+            &defuse,
+            &AnalysisContext::new(CilTarget::x64().machine()),
+            |_, _, operand| !rowless.get(operand).copied().unwrap_or(false),
+        );
 
         // A version of an address-taken slot read after something may have
         // written the slot through its address is no longer what the slot

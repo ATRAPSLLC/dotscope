@@ -16,7 +16,7 @@ use std::fmt;
 
 #[cfg(feature = "compiler")]
 use analyssa::scheduling::DeobfuscationCapability;
-pub use analyssa::target::Target;
+pub use analyssa::target::{Target, TargetManaged, TargetSymbols, TargetTypes, TargetVectors};
 use analyssa::{
     analysis::Machine,
     ir::{value::ConstValue, FloatFormat, FloatRounding, FloatRules, HandlerKind},
@@ -157,7 +157,7 @@ impl fmt::Display for NoSymbol {
     }
 }
 
-impl Target for CilTarget {
+impl TargetTypes for CilTarget {
     type TypeRef = TypeRef;
     type MethodRef = MethodRef;
     type FieldRef = FieldRef;
@@ -174,7 +174,72 @@ impl Target for CilTarget {
     type Capability = CilCapability;
     #[cfg(not(feature = "compiler"))]
     type Capability = ();
+}
 
+impl TargetVectors for CilTarget {}
+
+impl TargetSymbols for CilTarget {}
+
+impl TargetManaged for CilTarget {
+    fn field_member_index(field: &Self::FieldRef) -> Option<u32> {
+        // Field-sensitive points-to keys its abstract cells on
+        // `(object, member_index)`, so all this needs to be is a *stable and
+        // distinct* identity per field — the CIL metadata token already is one,
+        // and it is the same identity `MemoryLocation::InstanceField` compares
+        // on. A declaration-order index within the parent type would need the
+        // assembly, which this associated function has no access to.
+        //
+        // A null token means the field never resolved; returning `None` there
+        // takes the sound field-insensitive whole-object fallback rather than
+        // collapsing every unresolved field onto one cell.
+        let token = field.token().value();
+        (token != 0).then_some(token)
+    }
+
+    fn comparison_result_type() -> Option<Self::Type> {
+        Some(SsaType::Bool)
+    }
+
+    /// None: a CIL arithmetic result has its operands' type (ECMA-335
+    /// III.1.5) - a `float32` sum, a `long` product - which the operation
+    /// alone does not say. Answered `int32`, every float and 64-bit result a
+    /// rebuild or a rewrite retyped became an integer; the converter types
+    /// arithmetic from its operands, and a rewritten operation keeps the type
+    /// it had.
+    fn arithmetic_result_type() -> Option<Self::Type> {
+        None
+    }
+
+    fn native_int_result_type() -> Option<Self::Type> {
+        Some(SsaType::NativeInt)
+    }
+
+    fn ckfinite_result_type() -> Option<Self::Type> {
+        Some(SsaType::F64)
+    }
+
+    fn function_ptr_result_type() -> Option<Self::Type> {
+        Some(SsaType::NativeInt)
+    }
+
+    fn object_result_type() -> Option<Self::Type> {
+        Some(SsaType::Object)
+    }
+
+    fn value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ValueType(*r))
+    }
+
+    fn byref_value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ByRef(Box::new(SsaType::ValueType(*r))))
+    }
+
+    fn byref_class_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
+        Some(SsaType::ByRef(Box::new(SsaType::Class(*r))))
+    }
+}
+
+impl Target for CilTarget {
     /// This target's tag for a shared capability milestone.
     ///
     /// Every milestone in the shared vocabulary has a CIL spelling, so the
@@ -266,22 +331,6 @@ impl Target for CilTarget {
         t.size_bytes().map(|b| b.saturating_mul(8))
     }
 
-    fn operand_width(t: &Self::Type) -> Option<u32> {
-        // An operation reads an integer at its own type's width, as every
-        // analysis reads it: the lift states the `int32` the evaluation stack
-        // holds a narrower integer as wherever an operation computes with it
-        // (`SsaConverter::widen_stack_reads`), so a `byte` mixed
-        // with an `int32` is a lift defect the verifier reports. `native int`
-        // mixes with `int32`, a float computes in the runtime's own `F`
-        // (ECMA-335 III.1.5), and a `bool` is a truth value, 0 or 1 at any
-        // width, so none of them has a width to agree on.
-        if t.is_float() || *t == SsaType::Bool {
-            None
-        } else {
-            Self::bit_width(t)
-        }
-    }
-
     fn instruction_mnemonic(instr: &Self::OriginalInstruction) -> &'static str {
         instr.mnemonic
     }
@@ -305,19 +354,14 @@ impl Target for CilTarget {
         }
     }
 
-    fn field_member_index(field: &Self::FieldRef) -> Option<u32> {
-        // Field-sensitive points-to keys its abstract cells on
-        // `(object, member_index)`, so all this needs to be is a *stable and
-        // distinct* identity per field — the CIL metadata token already is one,
-        // and it is the same identity `MemoryLocation::InstanceField` compares
-        // on. A declaration-order index within the parent type would need the
-        // assembly, which this associated function has no access to.
-        //
-        // A null token means the field never resolved; returning `None` there
-        // takes the sound field-insensitive whole-object fallback rather than
-        // collapsing every unresolved field onto one cell.
-        let token = field.token().value();
-        (token != 0).then_some(token)
+    fn static_access_runs_initializer(_field: &Self::FieldRef) -> bool {
+        // ECMA-335 §II.10.5.3.1: a type's initializer runs on its first static
+        // access - at the access itself, or at any earlier time under
+        // `beforefieldinit` - and an exception it raises reaches the access as
+        // `TypeInitializationException`. Which types have an initializer
+        // needs the assembly, which this associated function has no access
+        // to, so every static field is one an initializer may guard.
+        true
     }
 
     fn result_type_for_const(value: &ConstValue<Self>) -> Option<Self::Type> {
@@ -350,48 +394,6 @@ impl Target for CilTarget {
                 SsaType::Object
             }
         })
-    }
-
-    fn comparison_result_type() -> Option<Self::Type> {
-        Some(SsaType::Bool)
-    }
-
-    /// None: a CIL arithmetic result has its operands' type (ECMA-335
-    /// III.1.5) - a `float32` sum, a `long` product - which the operation
-    /// alone does not say. Answered `int32`, every float and 64-bit result a
-    /// rebuild or a rewrite retyped became an integer; the converter types
-    /// arithmetic from its operands, and a rewritten operation keeps the type
-    /// it had.
-    fn arithmetic_result_type() -> Option<Self::Type> {
-        None
-    }
-
-    fn native_int_result_type() -> Option<Self::Type> {
-        Some(SsaType::NativeInt)
-    }
-
-    fn ckfinite_result_type() -> Option<Self::Type> {
-        Some(SsaType::F64)
-    }
-
-    fn function_ptr_result_type() -> Option<Self::Type> {
-        Some(SsaType::NativeInt)
-    }
-
-    fn object_result_type() -> Option<Self::Type> {
-        Some(SsaType::Object)
-    }
-
-    fn value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ValueType(*r))
-    }
-
-    fn byref_value_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ByRef(Box::new(SsaType::ValueType(*r))))
-    }
-
-    fn byref_class_type_from_ref(r: &Self::TypeRef) -> Option<Self::Type> {
-        Some(SsaType::ByRef(Box::new(SsaType::Class(*r))))
     }
 
     /// The CLI rounds every float result to nearest (ECMA-335 I.12.1.3); a
@@ -582,10 +584,8 @@ fn cil_convert_const_checked(
     numeric_to_target(numeric, target, ptr_size)
 }
 
-/// CIL-side `evaluate_int_conv` body. Mirrors the legacy
-/// `SsaEvaluator::apply_conversion` semantics (raw `as`-casts; `Bool` truncates
-/// the low byte rather than booleanizing) so generifying the evaluator does
-/// not change behavior.
+/// CIL-side `evaluate_int_conv` body: raw `as`-casts, and a `Bool` target
+/// truncates to the low byte rather than booleanizing.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -713,7 +713,8 @@ mod tests {
 
         assert!(CilTarget::is_integer(&SsaType::Char));
         assert!(CilTarget::is_integer(&SsaType::Bool));
-        let collapsed = analyssa::analysis::reshape::collapse_reshape(&ssa, &op);
+        let allowance = analyssa::analysis::Allowance::new(analyssa::analysis::WorkBudget::DEFAULT);
+        let collapsed = analyssa::analysis::reshape::collapse_reshape(&ssa, &op, &allowance);
         assert!(
             !matches!(collapsed, Some(SsaOp::Bitcast { .. })),
             "a char narrowed to a short is an integer conversion: {collapsed:?}"
@@ -721,10 +722,12 @@ mod tests {
     }
 
     /// An operation computes over its operands at their own types' widths: a
-    /// `byte` or `char` against an `int32` is two widths, which the lift never
-    /// writes (it states the `int32` the evaluation stack holds a narrow value
-    /// as), while `int32` against `native int` and `float32` against `float64`
-    /// mix as CIL mixes them; `int32` against `int64` does not.
+    /// `byte`, `char` or `bool` against an `int32` is two widths, and so is a
+    /// `float32` against a `float64`, which the lift never writes (it states the
+    /// `int32` the evaluation stack holds a narrow integer as, and the `float64`
+    /// a `float32` computes as beside one); `int32` against `native int` mix as
+    /// CIL mixes them, a `native int` having no fixed width; `int32` against
+    /// `int64` does not.
     #[test]
     fn operands_compute_at_their_own_width() {
         /// Verifies `dest = left xor right` (a comparison when `compare`),
@@ -776,7 +779,9 @@ mod tests {
         assert!(mismatched(true, SsaType::I16, SsaType::U8));
         assert!(!mismatched(true, SsaType::U8, SsaType::I8));
         assert!(!mismatched(false, SsaType::I32, SsaType::NativeInt));
-        assert!(!mismatched(true, SsaType::F32, SsaType::F64));
+        assert!(mismatched(true, SsaType::F32, SsaType::F64));
+        assert!(mismatched(false, SsaType::Bool, SsaType::I32));
+        assert!(!mismatched(true, SsaType::F64, SsaType::F64));
         assert!(mismatched(false, SsaType::I32, SsaType::I64));
         assert!(mismatched(true, SsaType::U16, SsaType::I64));
     }

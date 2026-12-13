@@ -10,7 +10,7 @@ use std::collections::HashSet;
 pub use analyssa::analysis::taint::{
     cff_taint_config, find_blocks_jumping_to, PhiTaintMode, TaintAnalysis, TaintConfig, TaintStats,
 };
-use analyssa::analysis::WorkBudget;
+use analyssa::analysis::AnalysisContext;
 
 use crate::{
     analysis::{SsaFunction, SsaOpCilExt},
@@ -53,12 +53,12 @@ impl TokenTaintBuilder {
     ///
     /// Finds all instructions that reference the target tokens (via
     /// `SsaOpCilExt::referenced_tokens`), marks them as taint sources, and
-    /// propagates to fixpoint, or until `budget`'s
+    /// propagates to fixpoint, or until `context`'s
     /// [`Budget::TaintRounds`](analyssa::analysis::Budget::TaintRounds) are
-    /// spent.
+    /// spent or its interrupt stops it.
     #[must_use]
-    pub fn analyze(self, ssa: &SsaFunction, budget: &WorkBudget) -> TaintAnalysis {
-        let mut taint = TaintAnalysis::new(self.config, budget);
+    pub fn analyze(self, ssa: &SsaFunction, context: &AnalysisContext<'_>) -> TaintAnalysis {
+        let mut taint = TaintAnalysis::new(self.config);
 
         for (block_idx, instr_idx, instr) in ssa.iter_instructions() {
             if instr
@@ -70,7 +70,7 @@ impl TokenTaintBuilder {
             }
         }
 
-        taint.propagate(ssa);
+        taint.propagate(ssa, context);
         taint
     }
 }
@@ -84,9 +84,9 @@ impl TokenTaintBuilder {
 pub fn find_token_dependencies(
     ssa: &SsaFunction,
     removed_tokens: impl IntoIterator<Item = Token>,
-    budget: &WorkBudget,
+    context: &AnalysisContext<'_>,
 ) -> TaintAnalysis {
-    TokenTaintBuilder::new(removed_tokens).analyze(ssa, budget)
+    TokenTaintBuilder::new(removed_tokens).analyze(ssa, context)
 }
 #[cfg(test)]
 mod tests {
@@ -94,8 +94,8 @@ mod tests {
 
     use super::*;
     use crate::analysis::{
-        ConstValue, PhiNode, PhiOperand, SsaBlock, SsaFunction, SsaInstruction, SsaOp, SsaVarId,
-        VariableOrigin,
+        CilTarget, ConstValue, PhiNode, PhiOperand, SsaBlock, SsaFunction, SsaInstruction, SsaOp,
+        SsaVarId, VariableOrigin,
     };
 
     /// Creates a simple SSA function for testing.
@@ -208,9 +208,9 @@ mod tests {
     fn test_forward_propagation() {
         let (ssa, v0, v1, v2, v3) = create_simple_ssa();
 
-        let mut taint = TaintAnalysis::new(TaintConfig::forward_only(), &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(TaintConfig::forward_only());
         taint.add_tainted_var(v0);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v0 is the source
         assert!(taint.is_var_tainted(v0));
@@ -230,9 +230,9 @@ mod tests {
     fn test_backward_propagation() {
         let (ssa, v0, v1, v2, v3) = create_simple_ssa();
 
-        let mut taint = TaintAnalysis::new(TaintConfig::bidirectional(), &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(TaintConfig::bidirectional());
         taint.add_tainted_var(v3);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v3 is the source
         assert!(taint.is_var_tainted(v3));
@@ -254,9 +254,9 @@ mod tests {
             phi_mode: PhiTaintMode::TaintIfAnyOperand,
         };
 
-        let mut taint = TaintAnalysis::new(config, &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(config);
         taint.add_tainted_var(v0);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v0 is tainted
         assert!(taint.is_var_tainted(v0));
@@ -278,9 +278,9 @@ mod tests {
             phi_mode: PhiTaintMode::TaintAllOperands,
         };
 
-        let mut taint = TaintAnalysis::new(config, &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(config);
         taint.add_tainted_var(v2);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v2 is the source
         assert!(taint.is_var_tainted(v2));
@@ -299,9 +299,9 @@ mod tests {
             phi_mode: PhiTaintMode::NoPropagation,
         };
 
-        let mut taint = TaintAnalysis::new(config, &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(config);
         taint.add_tainted_var(v0);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v0 is tainted
         assert!(taint.is_var_tainted(v0));
@@ -323,9 +323,9 @@ mod tests {
             phi_mode: PhiTaintMode::TaintFromPredecessors(preds),
         };
 
-        let mut taint = TaintAnalysis::new(config, &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(config);
         taint.add_tainted_var(v2);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // v2 is the source
         assert!(taint.is_var_tainted(v2));
@@ -339,10 +339,10 @@ mod tests {
     fn test_instruction_taint_source() {
         let (ssa, v0, v1, v2, v3) = create_simple_ssa();
 
-        let mut taint = TaintAnalysis::new(TaintConfig::forward_only(), &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(TaintConfig::forward_only());
         // Mark the add instruction as a taint source
         taint.add_tainted_instr(0, 2, &ssa);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         // The add's result (v2) should be tainted
         assert!(taint.is_var_tainted(v2));
@@ -357,9 +357,9 @@ mod tests {
     fn test_stats() {
         let (ssa, v0, _, _, _) = create_simple_ssa();
 
-        let mut taint = TaintAnalysis::new(TaintConfig::forward_only(), &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(TaintConfig::forward_only());
         taint.add_tainted_var(v0);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         let stats = taint.stats();
         assert!(stats.iterations > 0);
@@ -370,9 +370,9 @@ mod tests {
     fn test_clear() {
         let (ssa, v0, _, _, _) = create_simple_ssa();
 
-        let mut taint = TaintAnalysis::new(TaintConfig::forward_only(), &WorkBudget::DEFAULT);
+        let mut taint = TaintAnalysis::new(TaintConfig::forward_only());
         taint.add_tainted_var(v0);
-        taint.propagate(&ssa);
+        taint.propagate(&ssa, &AnalysisContext::new(CilTarget::x64().machine()));
 
         assert!(taint.tainted_var_count() > 0);
 

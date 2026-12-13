@@ -122,19 +122,17 @@ pub use ssa::{
     address, pointsto, resolve_corelib_valuetype, AbstractValue, AccessQualifiers,
     AddressTakenSlots, AliasResult, ArrayIndex, BinaryOpKind, BlockRange, BreakpointOp, CallData,
     Callee, CilPrefix, CilTarget, CilVariableFacts, ClauseLayout, ClausePart, CmpKind,
-    ConstEvaluator, ConstValue, ConstValueCilExt, Constraint, ControlFlow, DefSite,
-    DispatcherPattern, EvaluatorMark, ExceptionBlocks, ExceptionTableError, ExecutionTrace,
-    FieldRef, FloatBits, FloatFormat, FnPtrSig, HandlerKind, IndirectLocation, InstrId,
-    LaidOutHandler, MemoryDefSite, MemoryLocation, MemoryOp, MemoryPhi, MemoryPhiOperand,
-    MemorySsa, MemorySsaStats, MemoryVersion, MethodPurity, MethodRef, NoSymbol, NumericOp,
-    OpaquePredicatePattern, PathConstraint, PatternDetector, PhiAnalyzer, PhiNode, PhiOperand,
-    PredicateResolution, ReturnInfo, RuntimeValueKind, SigRef, SourceBlock, SsaBlock,
-    SsaBlockBuilder, SsaCfg, SsaConverter, SsaEvaluator, SsaExceptionHandler,
-    SsaExceptionHandlerCilExt, SsaFunction, SsaFunctionBuilder, SsaFunctionCilExt,
-    SsaFunctionContext, SsaFunctionSemanticsExt, SsaInstruction, SsaOp, SsaOpCilExt, SsaType,
-    SsaVarId, SsaVariable, SsaVerifier, SymbolicEvaluator, SymbolicExpr, Target, TypeClass,
-    TypeContext, TypeProvider, TypeRef, UnaryOpKind, UseSite, ValueResolver, ValueResolverCilExt,
-    VariableOrigin, VerifierError, VerifyLevel,
+    ConcreteStepper, ConstEvaluator, ConstValue, ConstValueCilExt, Constraint, ControlFlow,
+    DefSite, ExceptionBlocks, ExceptionTableError, ExecutionTrace, FieldRef, FloatBits,
+    FloatFormat, FnPtrSig, HandlerKind, IndirectLocation, InstrId, LaidOutHandler, MemoryDefSite,
+    MemoryLocation, MemoryOp, MemoryPhi, MemoryPhiOperand, MemorySsa, MemorySsaStats,
+    MemoryVersion, MethodPurity, MethodRef, NoSymbol, NumericOp, PathConstraint, PhiAnalyzer,
+    PhiNode, PhiOperand, ReturnInfo, RuntimeValueKind, SigRef, SsaBlock, SsaBlockBuilder, SsaCfg,
+    SsaConverter, SsaExceptionHandler, SsaExceptionHandlerCilExt, SsaFunction, SsaFunctionBuilder,
+    SsaFunctionCilExt, SsaFunctionContext, SsaFunctionSemanticsExt, SsaInstruction, SsaOp,
+    SsaOpCilExt, SsaType, SsaVarId, SsaVariable, SsaVerifier, SwitchCases, SymbolicEvaluator,
+    SymbolicExpr, Target, TypeClass, TypeContext, TypeProvider, TypeRef, UnaryOpKind, UseSite,
+    ValueResolver, ValueResolverCilExt, VariableOrigin, VerifierError, VerifyLevel,
 };
 pub use taint::{
     cff_taint_config, find_token_dependencies, PhiTaintMode, TaintAnalysis, TaintConfig,
@@ -639,8 +637,8 @@ mod tests {
 
         let (_, cfg) = build_cfg(asm).expect("assembles and decodes");
         let frontiers = cfg.dominance_frontiers();
-        assert!(!frontiers.is_empty());
-        assert!(frontiers[cfg.entry().index()].is_empty());
+        assert!(frontiers.node_count() > 0);
+        assert!(frontiers.of(cfg.entry().index()).is_empty());
 
         let ssa = build_ssa(&cfg, &TestTypeProvider::all_i32(1, 0)).expect("SSA construction");
         assert_ssa_valid(&ssa);

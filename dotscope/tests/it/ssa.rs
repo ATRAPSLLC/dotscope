@@ -2323,7 +2323,7 @@ fn test_ssa_pipeline_preserves_exception_handlers() {
                         if let Some(handler_type) = &body_eh.handler {
                             assert_eq!(
                                 ssa_eh.class_token_or_filter,
-                                handler_type.token.value(),
+                                u64::from(handler_type.token.value()),
                                 "Handler {} class token mismatch in '{}'",
                                 i,
                                 method.name

@@ -124,7 +124,8 @@ pub use passes::{
     unflatten, CffDetector, CffPattern, CffReconstructionPass, ConversionStats, DecryptionPass,
     DelegateProxyResolutionPass, DelegateTypeInfo, Dispatcher, DispatcherInfo, EntryCondition,
     EntryPoint, IndexPattern, Location, NativeMethodConversionPass, NeutralizationPass,
-    OpaqueFieldPredicatePass, StateTransform, StateVarRef, StateVariable, UnflattenConfig,
+    OpaqueFieldPredicatePass, ResolutionStats, StateTransform, StateVarRef, StateVariable,
+    UnflattenConfig, UnflatteningPass, UnresolvedReasons,
 };
 // Crate-internal re-exports (only items that are actually imported via this path)
 use processcell::ProcessCell;

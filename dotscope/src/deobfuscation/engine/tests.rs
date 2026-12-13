@@ -1,7 +1,7 @@
 use crate::{
     analysis::{
         AccessQualifiers, Budget, CallData, Callee, ConstValue, FieldRef, MethodPurity, MethodRef,
-        ReturnInfo, SsaBlock, SsaFunction, SsaInstruction, SsaOp, SsaType, SsaVarId,
+        ReturnInfo, SsaBlock, SsaFunction, SsaInstruction, SsaOp, SsaType, SsaVarId, SwitchCases,
     },
     compiler::EventLog,
     deobfuscation::{
@@ -320,7 +320,7 @@ fn test_detect_dispatcher_with_switch() {
     let value = SsaVarId::from_index(0);
     block.add_instruction(SsaInstruction::synthetic(SsaOp::Switch {
         value,
-        targets: vec![1, 2, 3, 4, 5], // 5 targets
+        cases: SwitchCases::dense(vec![1, 2, 3, 4, 5]), // 5 targets
         default: 6,
     }));
     ssa.add_block(block);
@@ -338,7 +338,7 @@ fn test_detect_dispatcher_small_switch() {
     let value = SsaVarId::from_index(0);
     block.add_instruction(SsaInstruction::synthetic(SsaOp::Switch {
         value,
-        targets: vec![1, 2],
+        cases: SwitchCases::dense(vec![1, 2]),
         default: 3,
     }));
     ssa.add_block(block);

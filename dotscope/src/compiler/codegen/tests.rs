@@ -13,7 +13,7 @@ use crate::{
         AccessQualifiers, BlockRange, BreakpointOp, CallData, Callee, CilTarget, ConstValue,
         ControlFlowGraph, DefSite, FieldRef, MethodRef, PhiNode, PhiOperand, SsaBlock,
         SsaConverter, SsaExceptionHandler, SsaFunction, SsaFunctionBuilder, SsaInstruction, SsaOp,
-        SsaType, SsaVarId, TypeRef, VariableOrigin,
+        SsaType, SsaVarId, SwitchCases, TypeRef, VariableOrigin,
     },
     assembly::{
         decode_blocks_with_handlers, decode_stream, Immediate, Instruction, InstructionAssembler,
@@ -755,7 +755,7 @@ fn test_switch_instruction() {
             f.block(0, |blk| {
                 blk.op(SsaOp::Switch {
                     value: v0,
-                    targets: vec![1, 2, 3],
+                    cases: SwitchCases::dense(vec![1, 2, 3]),
                     default: 4,
                 });
             });
@@ -1066,6 +1066,9 @@ fn test_ldsfld() {
     );
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["ldsfld", "ret"]);
 }
@@ -1129,6 +1132,9 @@ fn test_ldsflda() {
     );
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["ldsflda", "ret"]);
 }
@@ -1201,6 +1207,9 @@ fn test_call() {
     );
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["call", "ret"]);
 }
@@ -1413,6 +1422,9 @@ fn test_newobj() {
     }));
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["newobj", "ret"]);
 }
@@ -1629,6 +1641,9 @@ fn test_sizeof() {
     }));
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["sizeof", "ret"]);
 }
@@ -1706,6 +1721,9 @@ fn test_ldtoken() {
     }));
     block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
     ssa.add_block(block);
+    // The values were registered before the code that defines them: each site is read
+    // from the blocks.
+    ssa.refresh_def_sites();
 
     assert_generates(&ssa, &["ldtoken", "ret"]);
 }
@@ -1793,6 +1811,9 @@ fn test_ldftn() {
         }));
         block.add_instruction(SsaInstruction::synthetic(SsaOp::returns(Some(v0))));
         ssa.add_block(block);
+        // The values were registered before the code that defines them: each site is read
+        // from the blocks.
+        ssa.refresh_def_sites();
 
         assert_generates(&ssa, &expected);
     }
@@ -3424,6 +3445,7 @@ fn a_method_that_fails_after_interning_leaves_the_assembly_unchanged() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4635,6 +4657,7 @@ fn a_value_computed_in_a_try_reaches_the_code_after_its_finally() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4726,6 +4749,7 @@ fn a_value_handed_to_a_finally_and_read_after_it_keeps_its_value() {
         handler_range: BlockRange::new(2, 3),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4886,6 +4910,7 @@ fn a_local_reset_each_iteration_keeps_its_value_through_a_finally() {
         handler_range: BlockRange::new(5, 6),
         filter_range: None,
         selector: None,
+        guards_itself: false,
     }]);
     ssa.recompute_uses();
 
@@ -4927,6 +4952,7 @@ fn region_layout_function(terminators: Vec<SsaOp>, clauses: &[ClauseBlocks]) -> 
                     handler_range: BlockRange::new(handler_start, handler_end),
                     filter_range: None,
                     selector: None,
+                    guards_itself: false,
                 },
             )
             .collect(),
@@ -5004,6 +5030,7 @@ fn a_filters_endfilter_is_laid_out_last() {
         handler_range: BlockRange::new(6, 7),
         filter_range: BlockRange::new(2, 6),
         selector: None,
+        guards_itself: false,
     }]);
     let included: BTreeSet<usize> = (0..8).collect();
     let layout = SsaCodeGenerator::compute_block_layout(&ssa, &included);

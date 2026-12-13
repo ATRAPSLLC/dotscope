@@ -30,7 +30,10 @@ use std::num::NonZeroU8;
 
 use crate::{
     analysis::ssa::{
-        ops::{AccessQualifiers, BreakpointOp, CallData, Callee, CilPrefix, CmpKind, SsaOp},
+        ops::{
+            AccessQualifiers, BreakpointOp, CallData, Callee, CilPrefix, CmpKind, SsaOp,
+            SwitchCases,
+        },
         types::{FieldRef, MethodRef, SigRef, SsaType, TypeRef},
         value::ConstValue,
         SsaVarId,
@@ -608,7 +611,7 @@ fn decompose_standard_instruction(
                     let targets: Vec<usize> = successors.get(..last_idx)?.to_vec();
                     Some(SsaOp::Switch {
                         value,
-                        targets,
+                        cases: SwitchCases::dense(targets),
                         default,
                     })
                 } else {
@@ -2517,12 +2520,12 @@ mod tests {
         let op = decompose_op(&instr, &uses, None, &successors, None);
         if let Ok(SsaOp::Switch {
             value,
-            targets,
+            cases,
             default,
         }) = op
         {
             assert_eq!(value, v0);
-            assert_eq!(targets, vec![10, 20, 30]);
+            assert_eq!(cases.as_indexed(), Some(&[10, 20, 30][..]));
             assert_eq!(default, 5);
         } else {
             panic!("Expected SsaOp::Switch");

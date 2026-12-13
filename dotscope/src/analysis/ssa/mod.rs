@@ -9,7 +9,7 @@
 //!
 //! The SSA primitives ([`SsaVarId`], [`PhiNode`], [`SsaBlock`],
 //! [`SsaFunction`], [`SsaOp`]) and analyses ([`SsaCfg`], [`PhiAnalyzer`],
-//! [`SsaEvaluator`], …) live in `analyssa::ir` / `analyssa::analysis`. The
+//! [`ConcreteStepper`], [`SymbolicEvaluator`], …) live in `analyssa::ir` / `analyssa::analysis`. The
 //! files in this directory are CIL-side boundary code:
 //!
 //! - [`builder`] - SSA construction driver (Cytron et al.) for CIL
@@ -116,7 +116,7 @@ pub use facts::CilVariableFacts;
 pub use function::{SsaFunctionCilExt, SsaFunctionSemanticsExt};
 pub use ops::{
     AccessQualifiers, BinaryOpKind, BreakpointOp, CallData, Callee, CilPrefix, CmpKind,
-    RuntimeValueKind, SsaOp, SsaOpCilExt, UnaryOpKind,
+    RuntimeValueKind, SsaOp, SsaOpCilExt, SwitchCases, UnaryOpKind,
 };
 /// CIL-defaulted alias of [`analyssa::ir::function::SsaFunction`].
 pub type SsaFunction<T = CilTarget> = analyssa::ir::function::SsaFunction<T>;
@@ -125,10 +125,10 @@ pub type ReturnInfo<T = CilTarget> = analyssa::ir::function::ReturnInfo<T>;
 pub use analyssa::{
     analysis::{
         address,
-        evaluator::ControlFlow,
         memory::{AliasResult, ArrayIndex, IndirectLocation, MemoryDefSite, MemoryPhiOperand},
         phis::PhiAnalyzer,
         pointsto,
+        stepper::ControlFlow,
     },
     ir::{
         phi::{PhiNode, PhiOperand},
@@ -160,23 +160,10 @@ pub type SsaCfg<'a, T = CilTarget> = analyssa::analysis::cfg::SsaCfg<'a, T>;
 pub type ConstEvaluator<'a, T = CilTarget> = analyssa::analysis::consts::ConstEvaluator<'a, T>;
 /// CIL-defaulted alias of [`analyssa::analysis::ValueResolver`].
 pub type ValueResolver<'a, T = CilTarget> = analyssa::analysis::ValueResolver<'a, T>;
-/// CIL-defaulted alias of [`analyssa::analysis::evaluator::SsaEvaluator`].
-pub type SsaEvaluator<'a, T = CilTarget> = analyssa::analysis::evaluator::SsaEvaluator<'a, T>;
-/// CIL-defaulted alias of [`analyssa::analysis::evaluator::EvaluatorMark`].
-pub type EvaluatorMark<T = CilTarget> = analyssa::analysis::evaluator::EvaluatorMark<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::evaluator::ExecutionTrace`].
-pub type ExecutionTrace<T = CilTarget> = analyssa::analysis::evaluator::ExecutionTrace<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::PatternDetector`].
-pub type PatternDetector<'a, T = CilTarget> = analyssa::analysis::patterns::PatternDetector<'a, T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::DispatcherPattern`].
-pub type DispatcherPattern<T = CilTarget> = analyssa::analysis::patterns::DispatcherPattern<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::SourceBlock`].
-pub type SourceBlock<T = CilTarget> = analyssa::analysis::patterns::SourceBlock<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::OpaquePredicatePattern`].
-pub type OpaquePredicatePattern<T = CilTarget> =
-    analyssa::analysis::patterns::OpaquePredicatePattern<T>;
-/// CIL-defaulted alias of [`analyssa::analysis::patterns::PredicateResolution`].
-pub type PredicateResolution<T = CilTarget> = analyssa::analysis::patterns::PredicateResolution<T>;
+/// CIL-defaulted alias of [`analyssa::analysis::stepper::ConcreteStepper`].
+pub type ConcreteStepper<'a, T = CilTarget> = analyssa::analysis::stepper::ConcreteStepper<'a, T>;
+/// Alias of [`analyssa::analysis::stepper::ExecutionTrace`].
+pub type ExecutionTrace = analyssa::analysis::stepper::ExecutionTrace;
 /// CIL-defaulted alias of [`analyssa::analysis::constraints::Constraint`].
 pub type Constraint<T = CilTarget> = analyssa::analysis::constraints::Constraint<T>;
 /// CIL-defaulted alias of [`analyssa::analysis::constraints::PathConstraint`].

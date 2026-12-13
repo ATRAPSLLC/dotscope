@@ -31,7 +31,7 @@ Add `dotscope` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-dotscope = "0.10"
+dotscope = "0.11"
 ```
 
 ### Raw Access Example

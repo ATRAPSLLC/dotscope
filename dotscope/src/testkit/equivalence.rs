@@ -2,7 +2,7 @@
 //!
 //! The code generator checks its output against its input structurally (value flow, effect
 //! order, store widths). This checks it by running both: the SSA, and the SSA lifted back
-//! from the generated code, each executed by [`SsaEvaluator`] on the same concrete arguments,
+//! from the generated code, each executed by [`ConcreteStepper`] on the same concrete arguments,
 //! must return the same values.
 //!
 //! The evaluator computes pure values: constants, arithmetic, logic, comparisons,
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     analysis::{
-        CilTarget, ConstValue, ControlFlowGraph, SsaConverter, SsaEvaluator, SsaFunction, SsaOp,
+        CilTarget, ConcreteStepper, ConstValue, ControlFlowGraph, SsaConverter, SsaFunction, SsaOp,
         SsaType, TypeProvider, VariableOrigin,
     },
     assembly::decode_blocks,
@@ -275,7 +275,7 @@ fn samples(ty: &SsaType) -> Vec<ConstValue> {
 /// What `ssa` returns on `args`, as text (`void` for a return without a value), or `None`
 /// when the evaluator cannot finish the run.
 fn execute(ssa: &SsaFunction, args: &BTreeMap<u16, ConstValue>) -> Option<String> {
-    let mut evaluator = SsaEvaluator::new(ssa, CilTarget::x64().machine());
+    let mut evaluator = ConcreteStepper::new(ssa, CilTarget::x64().machine());
     for variable in ssa.argument_variables() {
         if let VariableOrigin::Argument(index) = variable.origin() {
             if let Some(value) = args.get(&index) {

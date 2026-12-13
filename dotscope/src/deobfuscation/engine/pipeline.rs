@@ -601,7 +601,7 @@ impl<'a> PipelineRun<'a> {
     /// 7. Build final [`DeobfuscationResult`] with attribution and timing
     fn finalize(
         mut self,
-        ctx: AnalysisContext,
+        mut ctx: AnalysisContext,
         assembly_arc: Arc<CilObject>,
         mut scheduler: PassScheduler,
     ) -> Result<(CilObject, DeobfuscationResult)> {
@@ -691,7 +691,7 @@ impl<'a> PipelineRun<'a> {
             "Technique pipeline complete in {:.1}s",
             self.start.elapsed().as_secs_f64()
         );
-        Ok((final_assembly, self.build_result(&ctx)))
+        Ok((final_assembly, self.build_result(&mut ctx)))
     }
 
     /// Runs neutralization on all SSA functions.
@@ -798,7 +798,7 @@ impl<'a> PipelineRun<'a> {
     /// Consumes `self` to take ownership of the accumulated technique results.
     /// Computes attribution by matching detections against known obfuscator
     /// signatures, and records the total elapsed time and iteration count.
-    fn build_result(self, ctx: &AnalysisContext) -> DeobfuscationResult {
+    fn build_result(self, ctx: &mut AnalysisContext) -> DeobfuscationResult {
         let attribution = self.engine.matcher.compute_attribution(&self.detections);
         let attributions = self
             .engine

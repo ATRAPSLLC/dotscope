@@ -126,7 +126,7 @@ every sweep prints with its findings.
   level.
 - `CodegenEquivalence`: every method, lifted with no pass run on it, regenerates to code that,
   lifted again, returns what the SSA returns on the same arguments. Both run under
-  `SsaEvaluator` on eight argument vectors drawn from ordinary and edge values of each
+  `ConcreteStepper` on eight argument vectors drawn from ordinary and edge values of each
   argument's type. The evaluator computes pure values (arithmetic, logic, comparisons,
   conversions, slots, branches), so a method that calls, touches memory or objects, or has
   exception regions is tallied as unsupported by the first operation it cannot compute; so are

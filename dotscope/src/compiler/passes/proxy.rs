@@ -193,7 +193,6 @@ impl ProxyDevirtualizationPass {
                 // These are allowed in proxy methods
                 SsaOp::Return { .. }
                 | SsaOp::Nop
-                | SsaOp::Phi { .. }
                 | SsaOp::LoadArg { .. }
                 | SsaOp::LoadLocal { .. }
                 | SsaOp::Copy { .. }
@@ -809,7 +808,7 @@ impl SsaPass<CilTarget, CompilerContext> for ProxyDevirtualizationPass {
 
         let changed = !changes.is_empty();
         if changed {
-            host.events.merge(&changes);
+            host.events.merge(changes);
         }
         Ok(changed)
     }

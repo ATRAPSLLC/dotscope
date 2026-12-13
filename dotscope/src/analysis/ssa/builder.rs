@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use crate::analysis::ssa::{
     CallData, Callee, ConstValue, ConstValueCilExt, DefSite, FunctionVarAllocator, MethodRef,
     PhiNode, PhiOperand, SsaBlock, SsaFunction, SsaInstruction, SsaOp, SsaType, SsaVarId,
-    VariableOrigin,
+    SwitchCases, VariableOrigin,
 };
 
 /// Builder for constructing SSA functions programmatically.
@@ -285,6 +285,11 @@ impl SsaFunctionBuilder {
                 }
             }
         }
+
+        // Each variable is allocated before the code that defines it is placed, so its site is
+        // read from the blocks: a value recorded at the entry while an instruction defines it is
+        // one the verifier rejects, and passes that ask where it is defined are told wrong.
+        func.refresh_def_sites();
 
         // Each variable's uses, as the rest of the crate expects them recorded: a function
         // whose use lists are empty while its code reads its values is one the verifier
@@ -893,11 +898,11 @@ impl SsaBlockBuilder<'_> {
         self.block.add_instruction(SsaInstruction::synthetic(op));
     }
 
-    /// Adds: switch value, targets, default
+    /// Adds: switch value, targets (an index table from zero), default
     pub fn switch(&mut self, value: SsaVarId, targets: Vec<usize>, default: usize) {
         let op = SsaOp::Switch {
             value,
-            targets,
+            cases: SwitchCases::dense(targets),
             default,
         };
         self.block.add_instruction(SsaInstruction::synthetic(op));

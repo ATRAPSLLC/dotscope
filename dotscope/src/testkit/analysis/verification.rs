@@ -5,6 +5,8 @@
 
 use std::{collections::HashSet, fmt};
 
+use analyssa::analysis::AnalysisContext;
+
 use crate::{
     analysis::{
         CallGraph, CilTarget, ConstantPropagation, ControlFlowGraph, DataFlowSolver, LiveVariables,
@@ -459,18 +461,28 @@ pub fn verify_dataflow(
         ));
     }
 
-    // Run liveness analysis
-    let liveness = LiveVariables::new(ssa);
-    let liveness_solver = DataFlowSolver::new(liveness);
-    let _liveness_results = liveness_solver.solve(ssa, cfg);
-
-    // Run reaching definitions
-    let reaching = ReachingDefinitions::new(ssa);
-    let reaching_solver = DataFlowSolver::new(reaching);
-    let _reaching_results = reaching_solver.solve(ssa, cfg);
-
-    // Note: More detailed dataflow checks could be added here
-    // For now, we just verify the analyses complete without panic
+    // Liveness and reaching definitions reach their fixpoints, within
+    // dotscope's default target's budget.
+    let context = AnalysisContext::new(CilTarget::x64().machine());
+    if let Err(unfinished) = DataFlowSolver::new(LiveVariables::new(ssa)).solve(ssa, cfg, &context)
+    {
+        errors.push(VerificationError::new(
+            "DataFlow",
+            "liveness",
+            "a fixpoint",
+            unfinished.to_string(),
+        ));
+    }
+    if let Err(unfinished) =
+        DataFlowSolver::new(ReachingDefinitions::new(ssa)).solve(ssa, cfg, &context)
+    {
+        errors.push(VerificationError::new(
+            "DataFlow",
+            "reaching_definitions",
+            "a fixpoint",
+            unfinished.to_string(),
+        ));
+    }
 
     errors
 }

@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use analyssa::analysis::{Budget, WorkBudget};
+pub use analyssa::passes::unflattening::DetectionWeights;
 
 use crate::{
     deobfuscation::UnflattenConfig,
@@ -167,55 +168,6 @@ impl Default for EmulationConfig {
     }
 }
 
-/// Confidence scoring weights for CFF dispatcher detection.
-///
-/// Each weight corresponds to a signal used in `compute_confidence()` to assess
-/// how likely a candidate basic block is a CFF dispatcher. The final score is
-/// the sum of all weighted signals, capped at 1.0.
-#[derive(Debug, Clone)]
-pub struct DetectionWeights {
-    /// Base score for having ≥3 case blocks, plus bonuses at ≥5 and ≥10.
-    pub case_count_base: f64,
-    /// Bonus per threshold tier for case count (≥5 and ≥10).
-    pub case_count_bonus: f64,
-    /// Weight for state variable with phi node present.
-    pub state_variable: f64,
-    /// Weight for state variable being updated in most case blocks.
-    pub state_update_coverage: f64,
-    /// Weight for dispatcher having many predecessors (back-edges).
-    pub predecessor_ratio: f64,
-    /// Weight for back-edge reachability ratio (cases that reach dispatcher).
-    pub back_edge_ratio: f64,
-    /// Weight for having exit blocks.
-    pub exit_blocks: f64,
-    /// Bonus for switch-based dispatcher (vs branch-based).
-    pub switch_bonus: f64,
-    /// Bonus for modulo transform presence (strong CFF indicator).
-    pub modulo_bonus: f64,
-    /// Weight for dominance ratio (dispatcher dominates case blocks).
-    pub dominance_ratio: f64,
-    /// Weight for method coverage ratio (fraction of all blocks dominated).
-    pub method_coverage: f64,
-}
-
-impl Default for DetectionWeights {
-    fn default() -> Self {
-        Self {
-            case_count_base: 0.10,
-            case_count_bonus: 0.05,
-            state_variable: 0.15,
-            state_update_coverage: 0.10,
-            predecessor_ratio: 0.10,
-            back_edge_ratio: 0.10,
-            exit_blocks: 0.05,
-            switch_bonus: 0.10,
-            modulo_bonus: 0.10,
-            dominance_ratio: 0.20,
-            method_coverage: 0.10,
-        }
-    }
-}
-
 /// Configuration for the deobfuscation engine.
 ///
 /// Controls all aspects of the deobfuscation pipeline including the work
@@ -237,8 +189,7 @@ pub struct EngineConfig {
     /// Emulation engine limits.
     pub emulation: EmulationConfig,
 
-    /// CFF unflattening: detection's thresholds and weights. The machine is
-    /// the assembly's, set when detection runs.
+    /// CFF unflattening: detection thresholds and scoring weights.
     pub unflattening: UnflattenConfig,
 
     /// NOP threshold for dead method detection in BitMono-style junk analysis.

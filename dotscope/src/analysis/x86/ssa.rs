@@ -2035,7 +2035,7 @@ mod tests {
     use crate::{
         analysis::{
             x86::decoder::{x86_decode_all, x86_decode_traversal},
-            CilTarget, SsaEvaluator,
+            CilTarget, ConcreteStepper,
         },
         compiler::SsaCodeGenerator,
     };
@@ -2054,7 +2054,7 @@ mod tests {
             .translate()
             .map_err(|e| e.to_string())?;
         let arg = ssa.argument_variables().next().expect("the argument").id();
-        let mut eval = SsaEvaluator::new(&ssa, CilTarget::x86().machine());
+        let mut eval = ConcreteStepper::new(&ssa, CilTarget::x86().machine());
         eval.set_concrete(arg, ConstValue::I32(input));
         let trace = eval.execute(0, None, 1000);
         assert!(trace.is_complete(), "evaluation did not complete");

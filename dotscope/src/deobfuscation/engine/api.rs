@@ -189,7 +189,7 @@ impl DeobfuscationEngine {
 
         // Build context and initialize techniques
         let assembly = Arc::new(assembly);
-        let ctx = self.build_context(&assembly)?;
+        let mut ctx = self.build_context(&assembly)?;
 
         // SSA-level detection + initialization + technique passes
         run.run_ssa_detection(&ctx, &assembly);
@@ -266,7 +266,7 @@ impl DeobfuscationEngine {
 
         // Build context and insert SSA before detection so detect_ssa can analyze it
         let call_graph = Arc::new(CallGraph::new());
-        let ctx = AnalysisContext::with_config(call_graph, self.config.clone());
+        let mut ctx = AnalysisContext::with_config(call_graph, self.config.clone());
         let ssa_owned = std::mem::replace(ssa, SsaFunction::new(0, 0));
         ctx.ssa_functions.insert(method_token, ssa_owned);
         ctx.add_entry_point(method_token);
@@ -300,7 +300,7 @@ impl DeobfuscationEngine {
         final_ssa.canonicalize();
         *ssa = final_ssa;
 
-        let events = ctx.events.take();
+        let events = ctx.compiler.events.take();
         Ok(
             DeobfuscationResult::new_with_techniques(events, Vec::new(), None)
                 .with_timing(start.elapsed(), iterations),
