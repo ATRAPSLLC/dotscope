@@ -28,6 +28,8 @@ checksum = "250f629c0161ad8107cf89319e990051fae62832fd343083bea452d93e2205fd"
 [[package]]
 name = "analyssa"
 version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04dbebb716288f078901eb489e03a9a4f397a61339fe590fdc4431f264c437a3"
 dependencies = [
  "boxcar",
  "dashmap",
@@ -305,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "dotscope"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aes",
  "analyssa",

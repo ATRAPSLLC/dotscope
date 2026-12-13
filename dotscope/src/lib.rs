@@ -105,7 +105,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! dotscope = "0.10"
+//! dotscope = "0.11"
 //! ```
 //!
 //! ### Using the Prelude
