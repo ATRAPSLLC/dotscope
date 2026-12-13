@@ -584,10 +584,8 @@ fn cil_convert_const_checked(
     numeric_to_target(numeric, target, ptr_size)
 }
 
-/// CIL-side `evaluate_int_conv` body. Mirrors the legacy
-/// `SsaEvaluator::apply_conversion` semantics (raw `as`-casts; `Bool` truncates
-/// the low byte rather than booleanizing) so generifying the evaluator does
-/// not change behavior.
+/// CIL-side `evaluate_int_conv` body: raw `as`-casts, and a `Bool` target
+/// truncates to the low byte rather than booleanizing.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

@@ -9,7 +9,7 @@
 //!
 //! The SSA primitives ([`SsaVarId`], [`PhiNode`], [`SsaBlock`],
 //! [`SsaFunction`], [`SsaOp`]) and analyses ([`SsaCfg`], [`PhiAnalyzer`],
-//! [`SsaEvaluator`], …) live in `analyssa::ir` / `analyssa::analysis`. The
+//! [`ConcreteStepper`], [`SymbolicEvaluator`], …) live in `analyssa::ir` / `analyssa::analysis`. The
 //! files in this directory are CIL-side boundary code:
 //!
 //! - [`builder`] - SSA construction driver (Cytron et al.) for CIL
